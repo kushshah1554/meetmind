@@ -1,0 +1,20 @@
+{
+  "name": "@meetmind/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@meetmind/config": "workspace:*"
+  },
+  "dependencies": {
+    "@meetmind/shared": "workspace:*",
+    "fastify": "^5.12.8"
+  }
+}
