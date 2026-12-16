@@ -13,7 +13,10 @@
     "test": "turbo run test",
     "format": "prettier --write .",
     "prepare": "husky",
-    "infra:init": "sh scripts/infra-init.sh"
+    "infra:init": "sh scripts/infra-init.sh",
+    "db:generate": "turbo run build --filter=@meetmind/db && pnpm --filter @meetmind/db generate",
+    "db:migrate": "turbo run build --filter=@meetmind/db && pnpm --filter @meetmind/db migrate",
+    "db:seed": "turbo run build --filter=@meetmind/db && pnpm --filter @meetmind/db seed"
   },
   "lint-staged": {
     "*.{ts,tsx,js,mjs,cjs,json,md,yaml,yml,css}": "prettier --write",

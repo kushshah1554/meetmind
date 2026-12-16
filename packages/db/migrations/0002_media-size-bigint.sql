@@ -1,0 +1,1 @@
+ALTER TABLE "media_files" ALTER COLUMN "size" SET DATA TYPE bigint;

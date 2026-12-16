@@ -12,9 +12,20 @@
   "scripts": {
     "build": "tsc",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "generate": "drizzle-kit generate",
+    "migrate": "drizzle-kit migrate",
+    "seed": "tsx --env-file-if-exists=../../.env src/seed.ts",
+    "test": "node --env-file-if-exists=../../.env --import tsx --test src/schema.test.ts"
   },
   "devDependencies": {
-    "@meetmind/config": "workspace:*"
+    "@meetmind/config": "workspace:*",
+    "@types/pg": "^8.23.1",
+    "drizzle-kit": "^0.31.11"
+  },
+  "dependencies": {
+    "@meetmind/shared": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1"
   }
 }
