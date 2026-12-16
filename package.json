@@ -12,7 +12,8 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "format": "prettier --write .",
-    "prepare": "husky"
+    "prepare": "husky",
+    "infra:init": "sh scripts/infra-init.sh"
   },
   "lint-staged": {
     "*.{ts,tsx,js,mjs,cjs,json,md,yaml,yml,css}": "prettier --write",
