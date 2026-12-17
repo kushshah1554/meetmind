@@ -7,6 +7,13 @@ import { Button } from '@/components/ui/button';
 import { UploadForm } from '@/components/upload-form';
 import { apiGet } from '@/lib/api';
 
+// 3723000 -> "1:02:03"
+const clock = (ms: number) =>
+  new Date(ms)
+    .toISOString()
+    .slice(11, 19)
+    .replace(/^00:0?|^0/, '');
+
 export default function MeetingsPage() {
   const { data, isPending, isError, refetch } = useQuery({
     queryKey: ['meetings'],
@@ -33,7 +40,10 @@ export default function MeetingsPage() {
           {data.items.map((meeting) => (
             <li key={meeting.id} className="flex justify-between gap-4 px-4 py-3">
               <span>{meeting.title}</span>
-              <span className="text-sm text-muted-foreground">{meeting.status}</span>
+              <span className="text-sm text-muted-foreground">
+                {meeting.durationMs !== null && `${clock(meeting.durationMs)} · `}
+                {meeting.status}
+              </span>
             </li>
           ))}
         </ul>

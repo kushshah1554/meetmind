@@ -1,14 +1,24 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { S3Client } from '@aws-sdk/client-s3';
 import { createDb } from '@meetmind/db';
 import { loadEnv } from '@meetmind/shared/env';
 import { STAGES, type Stage } from '@meetmind/shared/queue';
+import { mediaStage } from './media.js';
 import { type Handler, startWorkers } from './processing.js';
 
 const env = loadEnv();
 const db = createDb(env.DATABASE_URL);
 db.$client.on('error', (err) => console.error('worker: database', err.message));
 
-// Dummy stages until the real ones arrive (media: Day 10, transcribe: Day 11, ...).
+const s3 = new S3Client({
+  endpoint: env.S3_ENDPOINT,
+  region: 'us-east-1',
+  forcePathStyle: true,
+  requestChecksumCalculation: 'WHEN_REQUIRED',
+  credentials: { accessKeyId: env.S3_ACCESS_KEY_ID, secretAccessKey: env.S3_SECRET_ACCESS_KEY },
+});
+
+// Dummy stages until the real ones arrive (transcribe: Day 11, ...).
 const dummy =
   (stage: Stage): Handler =>
   async ({ meetingId }, signal) => {
@@ -21,7 +31,10 @@ const workers = startWorkers({
   // BullMQ requires workers to wait for Redis rather than give up.
   connection: { url: env.REDIS_URL, maxRetriesPerRequest: null },
   db,
-  handlers: Object.fromEntries(STAGES.map((s) => [s, dummy(s)])) as Record<Stage, Handler>,
+  handlers: {
+    ...(Object.fromEntries(STAGES.map((s) => [s, dummy(s)])) as Record<Stage, Handler>),
+    media: mediaStage({ db, s3, bucket: env.S3_BUCKET }),
+  },
 });
 console.log(`worker: listening on ${STAGES.join(', ')}`);
 

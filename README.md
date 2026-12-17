@@ -20,7 +20,7 @@ Next: uploads and transcription, then summaries and action items, then search an
 
 ## Quickstart
 
-You need Node 22+, pnpm, Docker and [uv](https://docs.astral.sh/uv/). The first run downloads about 3 GB of AI models.
+You need Node 22+, pnpm, Docker, [ffmpeg](https://ffmpeg.org) and [uv](https://docs.astral.sh/uv/). The first run downloads about 3 GB of AI models.
 
 ```bash
 git clone https://github.com/kushshah1554/meetmind.git
