@@ -46,7 +46,14 @@ test('workspace isolation and cascades', { skip: !url && 'DATABASE_URL not set' 
     });
     const [call] = await db
       .insert(s.llmCalls)
-      .values({ workspaceId, meetingId, provider: 'p', model: 'm', promptVersion: '1' })
+      .values({
+        workspaceId,
+        meetingId,
+        provider: 'p',
+        model: 'm',
+        promptVersion: '1',
+        success: true,
+      })
       .returning();
     await db
       .insert(s.summaries)

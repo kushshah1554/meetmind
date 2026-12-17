@@ -9,7 +9,8 @@
     "start": "node --env-file-if-exists=../../.env dist/index.js",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "llm:check": "tsx --env-file-if-exists=../../.env src/llm-check.ts"
   },
   "devDependencies": {
     "@meetmind/config": "workspace:*",

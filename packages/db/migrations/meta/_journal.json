@@ -50,6 +50,13 @@
       "when": 1797537606382,
       "tag": "0006_same_shocker",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797539356013,
+      "tag": "0007_pretty_nextwave",
+      "breakpoints": true
     }
   ]
 }

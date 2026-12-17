@@ -226,6 +226,7 @@ export const llmCalls = pgTable(
     inputTokens: integer(),
     outputTokens: integer(),
     latencyMs: integer(),
+    success: boolean().notNull(),
     createdAt: createdAt(),
   },
   (t) => [

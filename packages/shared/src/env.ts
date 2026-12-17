@@ -1,5 +1,20 @@
 import { z } from 'zod';
 
+export type LlmTask = 'extract' | 'summary';
+const LLM_PROVIDERS = ['ollama', 'groq', 'gemini'] as const;
+
+/** `groq`, or `groq:openai/gpt-oss-20b` to also name the model. */
+const llmChoice = z.string().transform((value, context) => {
+  const [name = '', ...model] = value.split(':');
+  const provider = LLM_PROVIDERS.find((p) => p === name);
+  if (!provider) {
+    const message = `Start with one of ${LLM_PROVIDERS.join(', ')}`;
+    context.addIssue({ code: 'custom', message });
+    return z.NEVER;
+  }
+  return { provider, model: model.join(':') || undefined };
+});
+
 const envSchema = z
   .object({
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
@@ -13,6 +28,11 @@ const envSchema = z
     // Who transcribes: the Python service, or Groq's hosted Whisper (audio leaves the machine).
     TRANSCRIPTION_PROVIDER: z.enum(['local', 'groq']).default('local'),
     GROQ_API_KEY: z.string().optional(),
+    GEMINI_API_KEY: z.string().optional(),
+    // Who writes summaries and extracts items; each task can be set on its own.
+    LLM_PROVIDER: z.enum(LLM_PROVIDERS).default('ollama'),
+    LLM_EXTRACT: z.union([z.literal(''), llmChoice]).optional(),
+    LLM_SUMMARY: z.union([z.literal(''), llmChoice]).optional(),
     // Speaker labels. Off by default: it needs extra packages and a gated model (see README).
     DIARIZE: z
       .enum(['true', 'false'])
@@ -36,6 +56,23 @@ const envSchema = z
   .refine((env) => env.TRANSCRIPTION_PROVIDER !== 'groq' || env.GROQ_API_KEY, {
     path: ['GROQ_API_KEY'],
     message: 'Required when TRANSCRIPTION_PROVIDER is groq',
+  })
+  .transform(({ LLM_PROVIDER, LLM_EXTRACT, LLM_SUMMARY, ...env }) => {
+    const fallback = { provider: LLM_PROVIDER, model: undefined };
+    const LLM = { extract: LLM_EXTRACT || fallback, summary: LLM_SUMMARY || fallback };
+    return { ...env, LLM };
+  })
+  .superRefine((env, context) => {
+    const used: string[] = Object.values(env.LLM).map((choice) => choice.provider);
+    for (const [provider, key] of [
+      ['groq', 'GROQ_API_KEY'],
+      ['gemini', 'GEMINI_API_KEY'],
+    ] as const) {
+      if (used.includes(provider) && !env[key]) {
+        const message = `Required when an LLM task uses ${provider}`;
+        context.addIssue({ code: 'custom', path: [key], message });
+      }
+    }
   });
 
 export type Env = z.infer<typeof envSchema>;

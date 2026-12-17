@@ -42,6 +42,12 @@ Speech is transcribed by `services/transcriber` with the model named in `WHISPER
 
 To use Groq's hosted Whisper instead, set `TRANSCRIPTION_PROVIDER=groq` and `GROQ_API_KEY` in `.env`; your audio is then sent to Groq. There is no automatic fallback between the two.
 
+### Language model
+
+`LLM_PROVIDER` chooses `ollama` (local, the default), `groq` or `gemini`. `LLM_EXTRACT` and `LLM_SUMMARY` override it for one task, as `provider` or `provider:model`. `pnpm llm:check` sends a test prompt through the configured one and shows what was logged in `llm_calls`.
+
+With Groq or Gemini, transcripts leave your machine. Google may use free-tier Gemini prompts to improve its products, so use it only with demo meetings, never real confidential recordings.
+
 ### Speaker labels (optional, off by default)
 
 The transcript can say who spoke, using [pyannote community-1](https://huggingface.co/pyannote/speaker-diarization-community-1):

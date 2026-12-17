@@ -22,3 +22,12 @@ test('names every missing or invalid variable without leaking values', () => {
       !message.includes('hunter2'),
   );
 });
+
+test('each LLM task can name its own provider, and needs that provider’s key', () => {
+  const env = loadEnv({ ...example, LLM_SUMMARY: 'groq:openai/gpt-oss-20b', GROQ_API_KEY: 'k' });
+  assert.deepEqual(env.LLM, {
+    extract: { provider: 'ollama', model: undefined },
+    summary: { provider: 'groq', model: 'openai/gpt-oss-20b' },
+  });
+  assert.throws(() => loadEnv({ ...example, LLM_PROVIDER: 'gemini' }), /GEMINI_API_KEY/);
+});
