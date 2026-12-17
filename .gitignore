@@ -27,6 +27,7 @@ test-data/
 *.m4a
 *.mp4
 *.webm
+!services/transcriber/tests/data/sample.webm
 *.ogg
 *.flac
 *.opus

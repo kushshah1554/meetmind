@@ -5,6 +5,7 @@ import { loadEnv } from '@meetmind/shared/env';
 import { STAGES, type Stage } from '@meetmind/shared/queue';
 import { mediaStage } from './media.js';
 import { type Handler, startWorkers } from './processing.js';
+import { transcribeStage } from './transcribe.js';
 
 const env = loadEnv();
 const db = createDb(env.DATABASE_URL);
@@ -18,7 +19,7 @@ const s3 = new S3Client({
   credentials: { accessKeyId: env.S3_ACCESS_KEY_ID, secretAccessKey: env.S3_SECRET_ACCESS_KEY },
 });
 
-// Dummy stages until the real ones arrive (transcribe: Day 11, ...).
+// Dummy stages until the real ones arrive (analyze and embed).
 const dummy =
   (stage: Stage): Handler =>
   async ({ meetingId }, signal) => {
@@ -34,6 +35,7 @@ const workers = startWorkers({
   handlers: {
     ...(Object.fromEntries(STAGES.map((s) => [s, dummy(s)])) as Record<Stage, Handler>),
     media: mediaStage({ db, s3, bucket: env.S3_BUCKET }),
+    transcribe: transcribeStage({ db, url: env.TRANSCRIBER_URL }),
   },
 });
 console.log(`worker: listening on ${STAGES.join(', ')}`);

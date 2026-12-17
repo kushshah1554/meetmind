@@ -4,7 +4,10 @@ version = "0.0.0"
 description = "Stateless speech-to-text service for MeetMind"
 requires-python = "==3.12.*"
 dependencies = [
+    "av>=11,<17",
+    "boto3>=1.45.2",
     "fastapi[standard]>=0.167.0",
+    "faster-whisper>=1.2.1",
 ]
 
 [dependency-groups]

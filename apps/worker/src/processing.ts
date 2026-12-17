@@ -9,7 +9,7 @@ export type Handler = (data: StageData, signal: AbortSignal) => Promise<void>;
 const MINUTE = 60_000;
 const TIMEOUT_MS: Record<Stage, number> = {
   media: 30 * MINUTE,
-  transcribe: 60 * MINUTE,
+  transcribe: 180 * MINUTE, // 4 hours of audio takes about 1 on a CPU with `base`
   analyze: 15 * MINUTE,
   embed: 15 * MINUTE,
 };

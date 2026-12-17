@@ -23,6 +23,7 @@
     "@meetmind/shared": "workspace:*",
     "bullmq": "6.7.15",
     "drizzle-orm": "0.45.4",
-    "ioredis": "^6.2.0"
+    "ioredis": "^6.2.0",
+    "zod": "^4.6.7"
   }
 }

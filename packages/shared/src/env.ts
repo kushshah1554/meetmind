@@ -8,6 +8,7 @@ const envSchema = z.object({
   S3_ACCESS_KEY_ID: z.string().min(1),
   S3_SECRET_ACCESS_KEY: z.string().min(1),
   OLLAMA_URL: z.url({ protocol: /^https?$/ }),
+  TRANSCRIBER_URL: z.url({ protocol: /^http$/ }).default('http://127.0.0.1:8000'),
   SMTP_URL: z.url({ protocol: /^smtps?$/ }),
   WEB_ORIGIN: z.url({ protocol: /^https?$/ }).transform((url) => new URL(url).origin),
   BETTER_AUTH_SECRET: z.string().min(32),
