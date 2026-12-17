@@ -163,6 +163,7 @@ export const mediaFiles = pgTable(
     mime: text().notNull(),
     size: bigint({ mode: 'number' }).notNull(), // bytes
     checksum: text(),
+    uploadId: text(), // S3 multipart upload, while one is open
     offsetMs: integer(), // chunks only
     createdAt: createdAt(),
   },

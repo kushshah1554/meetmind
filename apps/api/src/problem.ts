@@ -26,6 +26,10 @@ export function problem(request: FastifyRequest, status: number, detail?: string
   };
 }
 
+/** Throw from a service; the error handler turns it into a problem+json response. */
+export const httpError = (statusCode: number, message: string) =>
+  Object.assign(new Error(message), { statusCode });
+
 export function errorHandler(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
   const invalid = hasZodFastifySchemaValidationErrors(error);
   const status = invalid ? 400 : (error.statusCode ?? 500);

@@ -23,6 +23,7 @@ import { authRoutes } from './routes/auth.js';
 import { healthRoutes } from './routes/health.js';
 import { meRoutes } from './routes/me.js';
 import { meetingRoutes } from './routes/meetings.js';
+import { uploadService } from './services/uploads.js';
 
 export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] = true) {
   const app = Fastify({
@@ -54,6 +55,8 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
     endpoint: env.S3_ENDPOINT,
     region: 'us-east-1',
     forcePathStyle: true,
+    // Otherwise presigned PUT URLs demand a checksum of a body the API never sees.
+    requestChecksumCalculation: 'WHEN_REQUIRED',
     credentials: { accessKeyId: env.S3_ACCESS_KEY_ID, secretAccessKey: env.S3_SECRET_ACCESS_KEY },
   });
   // Without these listeners a dropped connection is an unhandled 'error' event.
@@ -80,7 +83,9 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
   const auth = createAuth(env, db, workspaces);
   await app.register(authRoutes, { auth, baseUrl: env.WEB_ORIGIN });
   await app.register(meRoutes, { auth, workspaces });
-  await app.register(meetingRoutes, { auth, workspaces, meetings: meetingRepository(db) });
+  const meetings = meetingRepository(db);
+  const uploads = uploadService(meetings, s3, env.S3_BUCKET);
+  await app.register(meetingRoutes, { auth, workspaces, meetings, uploads });
 
   await app.register(healthRoutes, {
     repo: healthRepository({ db, redis, s3, bucket: env.S3_BUCKET }),

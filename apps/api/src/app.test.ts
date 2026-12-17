@@ -1,5 +1,5 @@
-import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
-import { createDb, meetings } from '@meetmind/db';
+import { CreateBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { createDb, eq, memberships, meetings } from '@meetmind/db';
 import { loadEnv } from '@meetmind/shared/env';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -188,6 +188,109 @@ test('meetings are visible only inside their own workspace', async () => {
   // naming someone else's workspace in the cookie changes nothing
   expect(await list(`${other.cookie}; workspace_id=${owner.workspaceId}`)).toEqual([]);
 });
+
+const newUser = async (email: string, ip: string) => {
+  const res = await post(
+    '/api/auth/sign-up/email',
+    { ...account, email },
+    { 'x-forwarded-for': ip },
+  );
+  const cookie = String(res.headers['set-cookie']).split(';')[0]!;
+  const me = (await app.inject({ url: '/me', headers: { cookie } })).json();
+  return { cookie, workspaceId: me.workspace.id as string };
+};
+const create = (cookie: string, filename: string, size: number) =>
+  post('/meetings', { filename, size }, { cookie });
+const finish = (cookie: string, id: string) =>
+  post(`/meetings/${id}/upload-complete`, {}, { cookie });
+const put = (url: string, body: Buffer<ArrayBuffer>, contentType?: string) =>
+  fetch(url, {
+    method: 'PUT',
+    body,
+    headers: contentType ? { 'content-type': contentType } : {},
+  });
+const statusOf = async (cookie: string, id: string) => {
+  const res = await app.inject({ url: '/meetings', headers: { cookie } });
+  return res.json().items.find((m: { id: string }) => m.id === id)?.status;
+};
+
+test('small upload: storage enforces size, completion is verified and workspace-scoped', async () => {
+  const me = await newUser('up@example.com', '203.0.113.30');
+  const other = await newUser('up2@example.com', '203.0.113.31');
+
+  expect((await create(me.cookie, 'notes.exe', 10)).statusCode).toBe(400);
+  expect((await create(me.cookie, 'big.mp3', 500 * 1024 * 1024 + 1)).statusCode).toBe(400);
+
+  const res = await create(me.cookie, '../../Standup.MP3', 5);
+  expect(res.statusCode).toBe(201);
+  const { meetingId, upload } = res.json();
+  expect(upload).toMatchObject({ type: 'single', contentType: 'audio/mpeg' });
+  expect(new URL(upload.url).pathname).toBe(
+    `/test/workspaces/${me.workspaceId}/meetings/${meetingId}/raw`,
+  );
+
+  expect((await finish(me.cookie, meetingId)).statusCode).toBe(409); // nothing uploaded yet
+  expect((await finish(other.cookie, meetingId)).statusCode).toBe(404);
+  expect((await put(upload.url, Buffer.from('too long'), 'audio/mpeg')).ok).toBe(false);
+  expect((await put(upload.url, Buffer.from('12345'), 'text/html')).ok).toBe(false);
+  expect((await put(upload.url, Buffer.from('12345'), 'audio/mpeg')).ok).toBe(true);
+
+  expect((await finish(me.cookie, meetingId)).statusCode).toBe(204);
+  expect(await statusOf(me.cookie, meetingId)).toBe('queued');
+  expect((await finish(me.cookie, meetingId)).statusCode).toBe(204);
+
+  const db = createDb(databaseUrl);
+  await db
+    .update(memberships)
+    .set({ role: 'viewer' })
+    .where(eq(memberships.userId, other.workspaceId));
+  await db.$client.end();
+  expect((await create(other.cookie, 'a.mp3', 1)).statusCode).toBe(403);
+}, 60_000);
+
+test('a stored object that differs from what was announced is rejected', async () => {
+  const me = await newUser('bad@example.com', '203.0.113.32');
+  const { meetingId, upload } = (await create(me.cookie, 'a.wav', 5)).json();
+  const client = new S3Client({
+    endpoint: new URL(upload.url).origin,
+    region: 'us-east-1',
+    forcePathStyle: true,
+    credentials: { accessKeyId: 'test', secretAccessKey: 'test-secret' },
+  });
+  const Key = `workspaces/${me.workspaceId}/meetings/${meetingId}/raw`;
+  await client.send(new PutObjectCommand({ Bucket: 'test', Key, Body: 'other size' }));
+  client.destroy();
+
+  expect((await finish(me.cookie, meetingId)).statusCode).toBe(422);
+  expect(await statusOf(me.cookie, meetingId)).toBe('failed');
+});
+
+test('large upload goes in parts and resumes with only the missing ones', async () => {
+  const me = await newUser('big@example.com', '203.0.113.33');
+  const file = Buffer.alloc(101 * 1024 * 1024, 7);
+  const { meetingId, upload } = (await create(me.cookie, 'long.mp4', file.length)).json();
+  expect(upload).toMatchObject({ type: 'multipart', uploaded: [] });
+  expect(upload.parts).toHaveLength(11);
+
+  const send = (parts: { number: number; url: string }[], partSize: number) =>
+    Promise.all(
+      parts.map(async ({ number, url }) => {
+        const chunk = file.subarray((number - 1) * partSize, number * partSize);
+        expect((await put(url, chunk)).status).toBe(200);
+      }),
+    );
+  await send(upload.parts.slice(0, 2), upload.partSize);
+  expect((await finish(me.cookie, meetingId)).statusCode).toBe(409);
+
+  const resumed = (
+    await post(`/meetings/${meetingId}/upload-url`, {}, { cookie: me.cookie })
+  ).json();
+  expect(resumed.uploaded).toEqual([1, 2]);
+  expect(resumed.parts).toHaveLength(9);
+  await send(resumed.parts, resumed.partSize);
+  expect((await finish(me.cookie, meetingId)).statusCode).toBe(204);
+  expect(await statusOf(me.cookie, meetingId)).toBe('queued');
+}, 60_000);
 
 // Last: it stops Postgres.
 test('readyz is 200 with real dependencies and 503 when the database goes away', async () => {

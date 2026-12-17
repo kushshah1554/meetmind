@@ -29,3 +29,43 @@ export const meetingListSchema = z.object({ items: z.array(meetingSchema) });
 
 /** Cookie holding the workspace picked in the top bar. The API only honours ones you belong to. */
 export const WORKSPACE_COOKIE = 'workspace_id';
+
+export const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
+/** Files above this go up in parts, so a dropped connection resends one part, not the file. */
+export const MULTIPART_THRESHOLD_BYTES = 100 * 1024 * 1024;
+export const PART_SIZE_BYTES = 10 * 1024 * 1024;
+
+// The extension only picks a label; the worker checks the real content with ffprobe.
+export const UPLOAD_TYPES: Record<string, string> = {
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  wav: 'audio/wav',
+  webm: 'video/webm',
+  mp4: 'video/mp4',
+  ogg: 'audio/ogg',
+};
+
+export const uploadTypeFor = (filename: string): string | undefined => {
+  const extension = filename.slice(filename.lastIndexOf('.') + 1).toLowerCase();
+  return Object.hasOwn(UPLOAD_TYPES, extension) ? UPLOAD_TYPES[extension] : undefined;
+};
+
+export const createMeetingSchema = z.object({
+  filename: z
+    .string()
+    .max(255)
+    .refine((name) => uploadTypeFor(name) !== undefined, 'Unsupported file type'),
+  size: z.number().int().positive().max(MAX_UPLOAD_BYTES),
+});
+
+export const uploadPlanSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('single'), url: z.string(), contentType: z.string() }),
+  z.object({
+    type: z.literal('multipart'),
+    partSize: z.number(),
+    uploaded: z.array(z.number()),
+    parts: z.array(z.object({ number: z.number(), url: z.string() })),
+  }),
+]);
+
+export const createdMeetingSchema = z.object({ meetingId: z.string(), upload: uploadPlanSchema });

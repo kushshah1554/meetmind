@@ -4,6 +4,7 @@ import { meetingListSchema } from '@meetmind/shared';
 import { useQuery } from '@tanstack/react-query';
 import { EmptyState } from '@/components/empty-state';
 import { Button } from '@/components/ui/button';
+import { UploadForm } from '@/components/upload-form';
 import { apiGet } from '@/lib/api';
 
 export default function MeetingsPage() {
@@ -15,6 +16,7 @@ export default function MeetingsPage() {
   return (
     <>
       <h1 className="mb-4 text-2xl font-semibold">Meetings</h1>
+      <UploadForm />
       {isPending ? (
         <p role="status">Loading meetings…</p>
       ) : isError ? (
@@ -25,7 +27,7 @@ export default function MeetingsPage() {
           </Button>
         </div>
       ) : data.items.length === 0 ? (
-        <EmptyState title="No meetings yet">Uploading a recording arrives next.</EmptyState>
+        <EmptyState title="No meetings yet">Upload a recording to get started.</EmptyState>
       ) : (
         <ul className="divide-y rounded-lg border">
           {data.items.map((meeting) => (
