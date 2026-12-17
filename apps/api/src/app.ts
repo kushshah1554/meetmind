@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { S3Client } from '@aws-sdk/client-s3';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import { createDb } from '@meetmind/db';
@@ -13,13 +14,18 @@ import {
   validatorCompiler,
 } from 'fastify-type-provider-zod';
 import { Redis } from 'ioredis';
+import { createAuth } from './auth.js';
 import { errorHandler, PROBLEM_TYPE, problem } from './problem.js';
 import { healthRepository } from './repositories/health.js';
+import { workspaceRepository } from './repositories/workspaces.js';
+import { authRoutes } from './routes/auth.js';
 import { healthRoutes } from './routes/health.js';
+import { meRoutes } from './routes/me.js';
 
 export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] = true) {
   const app = Fastify({
     logger,
+    trustProxy: env.TRUST_PROXY,
     // Reuse the caller's request id only if it is short and harmless to log.
     genReqId: (req) => {
       const given = req.headers['x-request-id'];
@@ -64,6 +70,14 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
     transform: jsonSchemaTransform,
   });
   await app.register(swaggerUi, { routePrefix: '/docs', staticCSP: true });
+
+  // Only routes that opt in are limited; counters live in Redis so all instances share them.
+  await app.register(rateLimit, { global: false, redis });
+
+  const workspaces = workspaceRepository(db);
+  const auth = createAuth(env, db, workspaces);
+  await app.register(authRoutes, { auth, baseUrl: env.WEB_ORIGIN });
+  await app.register(meRoutes, { auth, workspaces });
 
   await app.register(healthRoutes, {
     repo: healthRepository({ db, redis, s3, bucket: env.S3_BUCKET }),

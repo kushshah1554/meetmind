@@ -1,6 +1,8 @@
 import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
+import { createDb } from '@meetmind/db';
 import { loadEnv } from '@meetmind/shared/env';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { z } from 'zod';
@@ -42,7 +44,13 @@ beforeAll(async () => {
     OLLAMA_URL: 'http://unused',
     SMTP_URL: 'smtp://unused',
     WEB_ORIGIN: 'http://web.test',
+    BETTER_AUTH_SECRET: 'test-secret-that-is-at-least-32-characters',
   });
+  const db = createDb(env.DATABASE_URL);
+  await migrate(db, {
+    migrationsFolder: new URL('../../../packages/db/migrations', import.meta.url).pathname,
+  });
+  await db.$client.end();
   const client = new S3Client({
     endpoint: env.S3_ENDPOINT,
     region: 'us-east-1',
@@ -90,6 +98,66 @@ test('keeps a safe request id, replaces an unsafe one; CORS allows only the web 
 test('OpenAPI lists the health routes', async () => {
   const spec = (await app.inject('/docs/json')).json();
   expect(Object.keys(spec.paths)).toEqual(expect.arrayContaining(['/healthz', '/readyz']));
+});
+
+const post = (url: string, payload: object, headers: Record<string, string> = {}) =>
+  app.inject({
+    method: 'POST',
+    url,
+    payload,
+    headers: { origin: 'http://web.test', ...headers },
+  });
+const account = { email: 'a@example.com', password: 'correct horse battery', name: 'Ada' };
+
+test('signup creates a session cookie and a personal workspace; logout ends it', async () => {
+  expect((await app.inject('/me')).statusCode).toBe(401);
+
+  const signup = await post('/api/auth/sign-up/email', account);
+  expect(signup.statusCode).toBe(200);
+  const cookie = String(signup.headers['set-cookie']);
+  expect(cookie).toContain('HttpOnly');
+  const headers = { cookie: cookie.split(';')[0]! };
+
+  const me = await app.inject({ url: '/me', headers });
+  expect(me.json()).toMatchObject({
+    user: { email: account.email },
+    workspace: { name: "Ada's workspace", role: 'owner' },
+  });
+
+  expect((await post('/api/auth/sign-out', {}, headers)).statusCode).toBe(200);
+  expect((await app.inject({ url: '/me', headers })).statusCode).toBe(401);
+
+  const login = await post('/api/auth/sign-in/email', account);
+  expect(login.statusCode).toBe(200);
+  const again = String(login.headers['set-cookie']).split(';')[0]!;
+  const me2 = await app.inject({ url: '/me', headers: { cookie: again } });
+  expect(me2.json().workspace.id).toBe(me.json().workspace.id);
+});
+
+test('repeated auth attempts from one address are rate limited', async () => {
+  const attempt = (ip: string, email = `${ip.replace(/\W/g, '')}@example.com`) =>
+    post(
+      '/api/auth/sign-in/email',
+      { email, password: 'wrong password' },
+      { 'x-forwarded-for': ip },
+    );
+  const codes = [];
+  for (let i = 0; i < 11; i++) {
+    codes.push((await attempt('203.0.113.7', `user${i}@example.com`)).statusCode);
+  }
+  expect(codes).toEqual([...Array(10).fill(401), 429]);
+  // a forged left-most entry does not buy a fresh allowance
+  expect((await attempt('198.51.100.9, 203.0.113.7')).statusCode).toBe(429);
+  expect((await attempt('203.0.113.8')).statusCode).toBe(401);
+
+  // one account stays limited however the address changes
+  const guesses = [];
+  for (let i = 0; i < 11; i++) {
+    guesses.push(
+      (await attempt(`192.0.2.${i}`, i % 2 ? 'Victim@x.com' : 'victim@x.com')).statusCode,
+    );
+  }
+  expect(guesses).toEqual([...Array(10).fill(401), 429]);
 });
 
 // Last: it stops Postgres.

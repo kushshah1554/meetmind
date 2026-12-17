@@ -10,6 +10,12 @@ const envSchema = z.object({
   OLLAMA_URL: z.url({ protocol: /^https?$/ }),
   SMTP_URL: z.url({ protocol: /^smtps?$/ }),
   WEB_ORIGIN: z.url({ protocol: /^https?$/ }).transform((url) => new URL(url).origin),
+  BETTER_AUTH_SECRET: z.string().min(32),
+  // GitHub login is off unless both are set.
+  GITHUB_CLIENT_ID: z.string().optional(),
+  GITHUB_CLIENT_SECRET: z.string().optional(),
+  // Proxies (the web server, Caddy) whose X-Forwarded-For is believed when rate limiting.
+  TRUST_PROXY: z.string().default('loopback'),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
 });
 

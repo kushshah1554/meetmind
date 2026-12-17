@@ -2,7 +2,8 @@
   "extends": "@meetmind/config/tsconfig.base.json",
   "compilerOptions": {
     "rootDir": "src",
-    "outDir": "dist"
+    "outDir": "dist",
+    "declaration": false
   },
   "include": ["src"],
   "exclude": ["src/**/*.test.ts"]
