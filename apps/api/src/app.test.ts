@@ -188,7 +188,9 @@ test('meetings are visible only inside their own workspace', async () => {
   const list = async (cookie: string) =>
     (await app.inject({ url: '/meetings', headers: { cookie } })).json().items;
   expect((await app.inject('/meetings')).statusCode).toBe(401);
-  expect(await list(owner.cookie)).toMatchObject([{ title: 'Roadmap sync', status: 'uploading' }]);
+  expect(await list(owner.cookie)).toMatchObject([
+    { title: 'Roadmap sync', status: 'uploading', transcriptionProvider: null },
+  ]);
   expect(await list(other.cookie)).toEqual([]);
   // naming someone else's workspace in the cookie changes nothing
   expect(await list(`${other.cookie}; workspace_id=${owner.workspaceId}`)).toEqual([]);

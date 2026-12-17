@@ -3,8 +3,24 @@ import type { MeetingStatus } from '@meetmind/shared';
 import { STAGES, type Stage, type StageData } from '@meetmind/shared/queue';
 import { type ConnectionOptions, type Job, Worker } from 'bullmq';
 
+/** Partial results kept on the job, so that running it again can skip finished work. */
+export type Checkpoint = {
+  done: Record<string, unknown>;
+  save(key: string, value: unknown): Promise<void>;
+};
 /** Does a stage's work. It must stop when `signal` aborts, which happens on timeout. */
-export type Handler = (data: StageData, signal: AbortSignal) => Promise<void>;
+export type Handler = (
+  data: StageData,
+  signal: AbortSignal,
+  checkpoint: Checkpoint,
+) => Promise<void>;
+
+/** Throw this to run the job again later without counting a failed attempt. */
+export class RateLimited extends Error {
+  constructor(readonly retryAfterMs: number) {
+    super(`Rate limited, trying again in ${Math.ceil(retryAfterMs / 1000)}s`);
+  }
+}
 
 const MINUTE = 60_000;
 const TIMEOUT_MS: Record<Stage, number> = {
@@ -19,6 +35,8 @@ export function startWorkers(options: {
   db: ReturnType<typeof createDb>;
   handlers: Record<Stage, Handler>;
   timeouts?: Partial<Record<Stage, number>>;
+  /** Most jobs a stage may start per `duration` ms. A stage needs one to throw RateLimited. */
+  limiters?: Partial<Record<Stage, { max: number; duration: number }>>;
 }) {
   const { connection, db, handlers } = options;
   const timeouts = { ...TIMEOUT_MS, ...options.timeouts };
@@ -59,7 +77,8 @@ export function startWorkers(options: {
   const pending = new Set<Promise<unknown>>();
 
   const workers = STAGES.map((stage) => {
-    const worker = new Worker<StageData>(
+    const limiter = options.limiters?.[stage];
+    const worker = new Worker<StageData & { done?: Record<string, unknown> }>(
       stage,
       async (job) => {
         await setStage(stage, job.data, {
@@ -74,7 +93,28 @@ export function startWorkers(options: {
         const timedOut = new Promise<never>((_, reject) => {
           signal.addEventListener('abort', () => reject(new Error(`${stage} timed out`)));
         });
-        await Promise.race([handlers[stage](job.data, signal), timedOut]);
+        const done = { ...job.data.done };
+        const checkpoint: Checkpoint = {
+          done,
+          async save(key, value) {
+            done[key] = value;
+            await job.updateData({ ...job.data, done });
+          },
+        };
+        try {
+          await Promise.race([handlers[stage](job.data, signal, checkpoint), timedOut]);
+        } catch (error) {
+          if (!(error instanceof RateLimited)) throw error;
+          console.warn(`worker: ${job.id}: ${error.message}`);
+          await setStage(stage, job.data, {
+            status: 'waiting',
+            attempts: job.attemptsMade,
+            error: error.message,
+          });
+          // Holds back the whole queue: the limit belongs to the account, not to this job.
+          await worker.rateLimit(error.retryAfterMs);
+          throw Worker.RateLimitError();
+        }
 
         await setStage(stage, job.data, {
           status: 'completed',
@@ -83,7 +123,7 @@ export function startWorkers(options: {
         });
         if (stage === STAGES.at(-1)) await setMeeting(job.data, 'ready', ['processing']);
       },
-      { connection },
+      { connection, ...(limiter && { limiter }) },
     );
 
     // An event rather than a catch block: it also covers jobs that stalled once too often.

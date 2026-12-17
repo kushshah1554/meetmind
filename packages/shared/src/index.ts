@@ -22,6 +22,7 @@ export const meetingSchema = z.object({
   title: z.string(),
   status: z.enum(MEETING_STATUSES),
   durationMs: z.number().nullable(),
+  transcriptionProvider: z.string().nullable(),
   createdAt: z.iso.datetime(),
 });
 

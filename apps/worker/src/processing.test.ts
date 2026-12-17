@@ -5,7 +5,7 @@ import { FlowProducer, Queue } from 'bullmq';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { GenericContainer, type StartedTestContainer } from 'testcontainers';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { type Handler, startWorkers } from './processing.js';
+import { type Handler, RateLimited, startWorkers } from './processing.js';
 
 const containers: StartedTestContainer[] = [];
 let db: ReturnType<typeof createDb>;
@@ -17,6 +17,8 @@ let connection: { url: string; maxRetriesPerRequest: null };
 const ran: Stage[] = [];
 let broken: Stage | undefined;
 let hung: Stage | undefined;
+let limitedOnce = false;
+const resumedWith: unknown[] = [];
 
 beforeAll(async () => {
   const [pg, redis] = await Promise.all([
@@ -38,8 +40,15 @@ beforeAll(async () => {
   flows = new FlowProducer({ connection });
   const handler =
     (stage: Stage): Handler =>
-    async () => {
+    async (_data, _signal, checkpoint) => {
       ran.push(stage);
+      if (limitedOnce && stage === 'transcribe') {
+        if (!checkpoint.done.first) {
+          await checkpoint.save('first', 'kept');
+          throw new RateLimited(1500);
+        }
+        resumedWith.push(checkpoint.done.first);
+      }
       if (broken === stage) throw new Error(`${stage} broke`);
       if (hung === stage) await new Promise(() => {});
     };
@@ -48,6 +57,7 @@ beforeAll(async () => {
     db,
     handlers: Object.fromEntries(STAGES.map((s) => [s, handler(s)])) as Record<Stage, Handler>,
     timeouts: { media: 1000 },
+    limiters: { transcribe: { max: 100, duration: 1000 } },
   });
 }, 180_000);
 
@@ -125,6 +135,16 @@ test('a failing stage is tried three times, then the meeting fails', async () =>
     { timeout: 20_000, interval: 100 },
   );
   expect(ran.slice(-3)).toEqual(['transcribe', 'analyze', 'embed']);
+}, 30_000);
+
+test('a rate limited stage waits, costs no attempt and keeps its progress', async () => {
+  limitedOnce = true;
+  const started = Date.now();
+  expect(await run()).toEqual({ status: 'ready', stages: Array(4).fill(['completed', 1, null]) });
+  expect(Date.now() - started).toBeGreaterThanOrEqual(1500);
+  expect(ran).toEqual(['media', 'transcribe', 'transcribe', 'analyze', 'embed']);
+  expect(resumedWith).toEqual(['kept']);
+  limitedOnce = false;
 }, 30_000);
 
 test('a stage that hangs is timed out', async () => {

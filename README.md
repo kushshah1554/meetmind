@@ -38,6 +38,8 @@ The job queues are at http://localhost:3000/admin/queues. To get in, sign up, co
 
 Speech is transcribed by `services/transcriber` with the model named in `WHISPER_MODEL`; the first start downloads it. To run it in Docker instead, build `services/transcriber` and mount a volume at `/models`.
 
+To use Groq's hosted Whisper instead, set `TRANSCRIPTION_PROVIDER=groq` and `GROQ_API_KEY` in `.env`; your audio is then sent to Groq. There is no automatic fallback between the two.
+
 GitHub login is optional: create an OAuth app with the redirect URI `http://localhost:3000/api/auth/callback/github` and put its ID and secret in `.env`.
 
 ## Commands

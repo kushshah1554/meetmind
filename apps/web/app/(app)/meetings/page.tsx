@@ -43,6 +43,8 @@ export default function MeetingsPage() {
               <span className="text-sm text-muted-foreground">
                 {meeting.durationMs !== null && `${clock(meeting.durationMs)} · `}
                 {meeting.status}
+                {meeting.transcriptionProvider &&
+                  ` · transcription: ${meeting.transcriptionProvider}`}
               </span>
             </li>
           ))}

@@ -325,6 +325,7 @@ export const processingJobs = pgTable(
     meetingId: uuid().notNull(),
     stage: text().notNull(),
     status: text().notNull(),
+    provider: text(), // who did the work, where there is a choice (transcribe: local or groq)
     attempts: integer().notNull().default(0),
     error: text(),
     createdAt: createdAt(),

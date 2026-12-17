@@ -13,7 +13,7 @@ import type { Handler } from './processing.js';
 const run = promisify(execFile);
 
 const CHUNK_S = 10 * 60;
-const OVERLAP_S = 3; // so a word cut at one chunk's end is whole in the next
+export const OVERLAP_S = 3; // so a word cut at one chunk's end is whole in the next
 const MAX_HOURS = 4;
 const RATE = 16_000;
 const BYTES_PER_S = RATE * 2; // 16-bit mono

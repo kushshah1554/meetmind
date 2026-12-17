@@ -17,8 +17,12 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
   // shortcut: newest 100, no pagination; add a cursor when a workspace can have more.
   list: (workspaceId: string) =>
     db
-      .select()
+      .select({ meeting: meetings, transcriptionProvider: processingJobs.provider })
       .from(meetings)
+      .leftJoin(
+        processingJobs,
+        and(eq(processingJobs.meetingId, meetings.id), eq(processingJobs.stage, 'transcribe')),
+      )
       .where(eq(meetings.workspaceId, workspaceId))
       .orderBy(desc(meetings.createdAt))
       .limit(100),

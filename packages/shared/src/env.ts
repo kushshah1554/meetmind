@@ -1,29 +1,37 @@
 import { z } from 'zod';
 
-const envSchema = z.object({
-  DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
-  REDIS_URL: z.url({ protocol: /^rediss?$/ }),
-  S3_ENDPOINT: z.url({ protocol: /^https?$/ }),
-  S3_BUCKET: z.string().min(1),
-  S3_ACCESS_KEY_ID: z.string().min(1),
-  S3_SECRET_ACCESS_KEY: z.string().min(1),
-  OLLAMA_URL: z.url({ protocol: /^https?$/ }),
-  TRANSCRIBER_URL: z.url({ protocol: /^http$/ }).default('http://127.0.0.1:8000'),
-  SMTP_URL: z.url({ protocol: /^smtps?$/ }),
-  WEB_ORIGIN: z.url({ protocol: /^https?$/ }).transform((url) => new URL(url).origin),
-  BETTER_AUTH_SECRET: z.string().min(32),
-  // GitHub login is off unless both are set.
-  GITHUB_CLIENT_ID: z.string().optional(),
-  GITHUB_CLIENT_SECRET: z.string().optional(),
-  // Proxies (the web server, Caddy) whose X-Forwarded-For is believed when rate limiting.
-  TRUST_PROXY: z.string().default('loopback'),
-  // Comma-separated user ids (GET /api/me) allowed into /admin/queues. Empty means nobody.
-  ADMIN_USER_IDS: z
-    .string()
-    .default('')
-    .transform((ids) => ids.split(',').flatMap((id) => id.trim() || [])),
-  API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-});
+const envSchema = z
+  .object({
+    DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+    REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+    S3_ENDPOINT: z.url({ protocol: /^https?$/ }),
+    S3_BUCKET: z.string().min(1),
+    S3_ACCESS_KEY_ID: z.string().min(1),
+    S3_SECRET_ACCESS_KEY: z.string().min(1),
+    OLLAMA_URL: z.url({ protocol: /^https?$/ }),
+    TRANSCRIBER_URL: z.url({ protocol: /^http$/ }).default('http://127.0.0.1:8000'),
+    // Who transcribes: the Python service, or Groq's hosted Whisper (audio leaves the machine).
+    TRANSCRIPTION_PROVIDER: z.enum(['local', 'groq']).default('local'),
+    GROQ_API_KEY: z.string().optional(),
+    SMTP_URL: z.url({ protocol: /^smtps?$/ }),
+    WEB_ORIGIN: z.url({ protocol: /^https?$/ }).transform((url) => new URL(url).origin),
+    BETTER_AUTH_SECRET: z.string().min(32),
+    // GitHub login is off unless both are set.
+    GITHUB_CLIENT_ID: z.string().optional(),
+    GITHUB_CLIENT_SECRET: z.string().optional(),
+    // Proxies (the web server, Caddy) whose X-Forwarded-For is believed when rate limiting.
+    TRUST_PROXY: z.string().default('loopback'),
+    // Comma-separated user ids (GET /api/me) allowed into /admin/queues. Empty means nobody.
+    ADMIN_USER_IDS: z
+      .string()
+      .default('')
+      .transform((ids) => ids.split(',').flatMap((id) => id.trim() || [])),
+    API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  })
+  .refine((env) => env.TRANSCRIPTION_PROVIDER !== 'groq' || env.GROQ_API_KEY, {
+    path: ['GROQ_API_KEY'],
+    message: 'Required when TRANSCRIPTION_PROVIDER is groq',
+  });
 
 export type Env = z.infer<typeof envSchema>;
 

@@ -93,7 +93,13 @@ export const meetingRoutes: FastifyPluginAsyncZod<{
     },
     async (request) => {
       const rows = await meetings.list(request.workspaceId);
-      return { items: rows.map((m) => ({ ...m, createdAt: m.createdAt.toISOString() })) };
+      return {
+        items: rows.map(({ meeting, transcriptionProvider }) => ({
+          ...meeting,
+          transcriptionProvider,
+          createdAt: meeting.createdAt.toISOString(),
+        })),
+      };
     },
   );
 };

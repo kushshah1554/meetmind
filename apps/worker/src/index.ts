@@ -5,6 +5,7 @@ import { loadEnv } from '@meetmind/shared/env';
 import { STAGES, type Stage } from '@meetmind/shared/queue';
 import { mediaStage } from './media.js';
 import { type Handler, startWorkers } from './processing.js';
+import { groqProvider, localProvider } from './providers.js';
 import { transcribeStage } from './transcribe.js';
 
 const env = loadEnv();
@@ -28,6 +29,12 @@ const dummy =
     console.log(`worker: ${stage} done for ${meetingId}`);
   };
 
+// One or the other, never a silent fallback: a failure stays visible on the job.
+const provider =
+  env.TRANSCRIPTION_PROVIDER === 'groq'
+    ? groqProvider({ apiKey: env.GROQ_API_KEY!, s3, bucket: env.S3_BUCKET })
+    : localProvider(env.TRANSCRIBER_URL);
+
 const workers = startWorkers({
   // BullMQ requires workers to wait for Redis rather than give up.
   connection: { url: env.REDIS_URL, maxRetriesPerRequest: null },
@@ -35,10 +42,12 @@ const workers = startWorkers({
   handlers: {
     ...(Object.fromEntries(STAGES.map((s) => [s, dummy(s)])) as Record<Stage, Handler>),
     media: mediaStage({ db, s3, bucket: env.S3_BUCKET }),
-    transcribe: transcribeStage({ db, url: env.TRANSCRIBER_URL }),
+    transcribe: transcribeStage({ db, provider }),
   },
+  // Groq allows few requests a minute; its 429 answers are handled on top of this.
+  limiters: provider.name === 'groq' ? { transcribe: { max: 10, duration: 60_000 } } : {},
 });
-console.log(`worker: listening on ${STAGES.join(', ')}`);
+console.log(`worker: listening on ${STAGES.join(', ')}; transcribing with ${provider.name}`);
 
 // Longer than this and BullMQ's stalled check hands the job to another worker.
 const SHUTDOWN_MS = 25_000;
