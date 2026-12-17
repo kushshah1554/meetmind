@@ -4,6 +4,7 @@ import { GetObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { UnrecoverableError } from 'bullmq';
 import { z } from 'zod';
 import { RateLimited } from './processing.js';
+import type { Turn } from './speakers.js';
 
 /** All times are from the start of the meeting, not of the chunk. */
 export type Word = { startMs: number; endMs: number; word: string };
@@ -19,6 +20,8 @@ export type TranscriptionProvider = {
   name: 'local' | 'groq';
   transcribe(part: Part, signal: AbortSignal): Promise<Segment[]>;
 };
+
+export type Diarizer = (storageKey: string, signal: AbortSignal) => Promise<Turn[]>;
 
 const localSchema = z.object({
   segments: z.array(
@@ -145,5 +148,21 @@ export function groqProvider(options: {
       }
       return result;
     },
+  };
+}
+
+/** Who spoke when, from the Python service. */
+export function localDiarizer(url: string): Diarizer {
+  return async (storageKey, signal) => {
+    const response = await postJson(new URL('/diarize', url), { storage_key: storageKey }, signal);
+    if (response.status !== 200) {
+      throw new Error(`Diarization service answered ${response.status}`);
+    }
+    const schema = z.object({
+      turns: z.array(z.object({ start_ms: z.number(), end_ms: z.number(), speaker: z.string() })),
+    });
+    return schema
+      .parse(JSON.parse(response.body))
+      .turns.map((t) => ({ startMs: t.start_ms, endMs: t.end_ms, speaker: t.speaker }));
   };
 }

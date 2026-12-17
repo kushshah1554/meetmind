@@ -13,6 +13,11 @@ const envSchema = z
     // Who transcribes: the Python service, or Groq's hosted Whisper (audio leaves the machine).
     TRANSCRIPTION_PROVIDER: z.enum(['local', 'groq']).default('local'),
     GROQ_API_KEY: z.string().optional(),
+    // Speaker labels. Off by default: it needs extra packages and a gated model (see README).
+    DIARIZE: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((value) => value === 'true'),
     SMTP_URL: z.url({ protocol: /^smtps?$/ }),
     WEB_ORIGIN: z.url({ protocol: /^https?$/ }).transform((url) => new URL(url).origin),
     BETTER_AUTH_SECRET: z.string().min(32),

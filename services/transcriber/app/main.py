@@ -1,18 +1,51 @@
+import logging
 import os
 import tempfile
 import threading
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from typing import Annotated
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 from fastapi import FastAPI, HTTPException, Request
-from faster_whisper import WhisperModel
+from faster_whisper import WhisperModel, decode_audio
 from pydantic import BaseModel, Field
 
 # The service has no login, so it only reads the audio the worker makes, never any other object.
 AUDIO_KEY = r"^workspaces/[0-9a-f-]{36}/meetings/[0-9a-f-]{36}/(audio|chunks/[0-9]+)\.webm$"
+
+
+log = logging.getLogger("uvicorn.error")
+
+
+def load_diarizer():
+    """Who spoke when, or None. Needs `uv sync --group diarize` and an accepted HF licence."""
+    # pyannote reports usage to its authors unless told not to.
+    os.environ.setdefault("PYANNOTE_METRICS_ENABLED", "0")
+    try:
+        import torch
+        from pyannote.audio import Pipeline
+
+        pipeline = Pipeline.from_pretrained(
+            "pyannote/speaker-diarization-community-1", token=os.getenv("HF_TOKEN") or None
+        )
+        if pipeline is None:
+            raise RuntimeError("the model could not be downloaded")
+    except Exception:
+        # Transcription must still work without it.
+        log.exception("Speaker diarization is unavailable")
+        return None
+
+    def turns(path: str) -> list[tuple[float, float, str]]:
+        # Decoded here so pyannote does not need its own audio libraries.
+        waveform = torch.from_numpy(decode_audio(path, sampling_rate=16000))[None]
+        output = pipeline({"waveform": waveform, "sample_rate": 16000})
+        # "exclusive" has one speaker at a time, which is what a transcript can show.
+        annotation = output.exclusive_speaker_diarization
+        return [(t.start, t.end, str(who)) for t, _, who in annotation.itertracks(yield_label=True)]
+
+    return turns
 
 
 @asynccontextmanager
@@ -32,6 +65,7 @@ async def lifespan(app: FastAPI):
         config=Config(s3={"addressing_style": "path"}),
     )
     app.state.bucket = os.environ["S3_BUCKET"]
+    app.state.diarizer = load_diarizer() if os.getenv("DIARIZE") == "true" else None
     yield
 
 
@@ -67,6 +101,33 @@ class Transcript(BaseModel):
     segments: list[Segment]
 
 
+@contextmanager
+def downloaded(state, storage_key: str):
+    with tempfile.TemporaryDirectory(prefix="meetmind-transcribe-") as directory:
+        path = os.path.join(directory, "audio.webm")
+        try:
+            state.s3.download_file(state.bucket, storage_key, path)
+        except ClientError as error:
+            if error.response["Error"]["Code"] in ("404", "NoSuchKey"):
+                raise HTTPException(404, "No such audio file") from error
+            raise
+        yield path
+
+
+class DiarizeRequest(BaseModel):
+    storage_key: Annotated[str, Field(pattern=AUDIO_KEY)]
+
+
+class Turn(BaseModel):
+    start_ms: int
+    end_ms: int
+    speaker: str
+
+
+class Diarization(BaseModel):
+    turns: list[Turn]
+
+
 @app.get("/healthz")
 def healthz() -> dict[str, str]:
     return {"status": "ok"}
@@ -80,15 +141,7 @@ def transcribe(body: TranscribeRequest, request: Request) -> Transcript:
     def ms(seconds: float) -> int:
         return body.offset_ms + round(seconds * 1000)
 
-    with tempfile.TemporaryDirectory(prefix="meetmind-transcribe-") as directory:
-        path = os.path.join(directory, "audio.webm")
-        try:
-            state.s3.download_file(state.bucket, body.storage_key, path)
-        except ClientError as error:
-            if error.response["Error"]["Code"] in ("404", "NoSuchKey"):
-                raise HTTPException(404, "No such audio file") from error
-            raise
-
+    with downloaded(state, body.storage_key) as path:
         with busy:
             try:
                 segments, info = state.model.transcribe(
@@ -120,3 +173,19 @@ def transcribe(body: TranscribeRequest, request: Request) -> Transcript:
                     for s in segments
                 ],
             )
+
+
+# Given the whole recording, not a chunk, so that a person keeps one label throughout.
+@app.post("/diarize")
+def diarize(body: DiarizeRequest, request: Request) -> Diarization:
+    state = request.app.state
+    if state.diarizer is None:
+        raise HTTPException(503, "Speaker diarization is not available")
+    with downloaded(state, body.storage_key) as path, busy:
+        turns = state.diarizer(path)
+    return Diarization(
+        turns=[
+            Turn(start_ms=round(start * 1000), end_ms=round(end * 1000), speaker=speaker)
+            for start, end, speaker in turns
+        ]
+    )

@@ -1,4 +1,15 @@
-import { and, desc, eq, mediaFiles, meetings, processingJobs, type createDb } from '@meetmind/db';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  mediaFiles,
+  meetings,
+  processingJobs,
+  speakers,
+  transcriptSegments,
+  type createDb,
+} from '@meetmind/db';
 import type { MeetingStatus } from '@meetmind/shared';
 import { STAGES, type StageData } from '@meetmind/shared/queue';
 
@@ -32,6 +43,57 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
       await tx.insert(meetings).values({ id, workspaceId, createdBy, title });
       await tx.insert(mediaFiles).values({ ...file, workspaceId, meetingId: id, kind: 'raw' });
     }),
+
+  async transcript(meetingId: string, workspaceId: string) {
+    const [meeting] = await db
+      .select()
+      .from(meetings)
+      .where(and(eq(meetings.id, meetingId), eq(meetings.workspaceId, workspaceId)));
+    if (!meeting) return;
+    const [segments, known, jobs] = await Promise.all([
+      db
+        .select()
+        .from(transcriptSegments)
+        .where(eq(transcriptSegments.meetingId, meetingId))
+        .orderBy(asc(transcriptSegments.startMs)),
+      db
+        .select()
+        .from(speakers)
+        .where(eq(speakers.meetingId, meetingId))
+        .orderBy(asc(speakers.label)),
+      db.select().from(processingJobs).where(eq(processingJobs.meetingId, meetingId)),
+    ]);
+    // A speaker left over from an earlier run has no lines and is not shown.
+    const heard = new Set(segments.map((s) => s.speakerId));
+    return {
+      title: meeting.title,
+      status: meeting.status,
+      speakersFailed: jobs.some((j) => j.stage === 'diarize' && j.status === 'failed'),
+      speakers: known
+        .filter((s) => heard.has(s.id))
+        .map((s) => ({ id: s.id, label: s.label, name: s.displayName })),
+      segments,
+    };
+  },
+
+  /** False if the workspace has no such speaker in that meeting. */
+  async renameSpeaker(
+    ids: { meetingId: string; speakerId: string; workspaceId: string },
+    name: string | null,
+  ) {
+    const changed = await db
+      .update(speakers)
+      .set({ displayName: name })
+      .where(
+        and(
+          eq(speakers.id, ids.speakerId),
+          eq(speakers.meetingId, ids.meetingId),
+          eq(speakers.workspaceId, ids.workspaceId),
+        ),
+      )
+      .returning({ id: speakers.id });
+    return changed.length > 0;
+  },
 
   /** The meeting and its original file, only if both belong to the workspace. */
   async findUpload(meetingId: string, workspaceId: string) {

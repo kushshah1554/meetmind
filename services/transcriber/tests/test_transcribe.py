@@ -55,3 +55,18 @@ def test_returns_timed_words_shifted_by_the_offset(client: TestClient) -> None:
 )
 def test_refuses_bad_requests(client: TestClient, body: dict, status: int) -> None:
     assert client.post("/transcribe", json=body).status_code == status
+
+
+def test_diarize_is_off_unless_a_model_loaded(client: TestClient) -> None:
+    body = {"storage_key": f"{PREFIX}/audio.webm"}
+    assert client.post("/diarize", json=body).status_code == 503
+
+    main.app.state.diarizer = lambda path: [(0.0, 1.5, "SPEAKER_00"), (1.5, 3.25, "SPEAKER_01")]
+    try:
+        assert client.post("/diarize", json=body).json()["turns"] == [
+            {"start_ms": 0, "end_ms": 1500, "speaker": "SPEAKER_00"},
+            {"start_ms": 1500, "end_ms": 3250, "speaker": "SPEAKER_01"},
+        ]
+        assert client.post("/diarize", json={"storage_key": f"{PREFIX}/raw"}).status_code == 422
+    finally:
+        main.app.state.diarizer = None

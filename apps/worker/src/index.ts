@@ -5,7 +5,7 @@ import { loadEnv } from '@meetmind/shared/env';
 import { STAGES, type Stage } from '@meetmind/shared/queue';
 import { mediaStage } from './media.js';
 import { type Handler, startWorkers } from './processing.js';
-import { groqProvider, localProvider } from './providers.js';
+import { groqProvider, localDiarizer, localProvider } from './providers.js';
 import { transcribeStage } from './transcribe.js';
 
 const env = loadEnv();
@@ -42,7 +42,11 @@ const workers = startWorkers({
   handlers: {
     ...(Object.fromEntries(STAGES.map((s) => [s, dummy(s)])) as Record<Stage, Handler>),
     media: mediaStage({ db, s3, bucket: env.S3_BUCKET }),
-    transcribe: transcribeStage({ db, provider }),
+    transcribe: transcribeStage({
+      db,
+      provider,
+      diarizer: env.DIARIZE ? localDiarizer(env.TRANSCRIBER_URL) : undefined,
+    }),
   },
   // Groq allows few requests a minute; its 429 answers are handled on top of this.
   limiters: provider.name === 'groq' ? { transcribe: { max: 10, duration: 60_000 } } : {},

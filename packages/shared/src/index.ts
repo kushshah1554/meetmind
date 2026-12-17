@@ -70,3 +70,23 @@ export const uploadPlanSchema = z.discriminatedUnion('type', [
 ]);
 
 export const createdMeetingSchema = z.object({ meetingId: z.string(), upload: uploadPlanSchema });
+
+export const transcriptViewSchema = z.object({
+  title: z.string(),
+  status: z.enum(MEETING_STATUSES),
+  /** Why there are no speaker labels, when labelling was tried and failed. */
+  speakersFailed: z.boolean(),
+  speakers: z.array(z.object({ id: z.string(), label: z.string(), name: z.string().nullable() })),
+  segments: z.array(
+    z.object({
+      id: z.string(),
+      startMs: z.number(),
+      endMs: z.number(),
+      text: z.string(),
+      speakerId: z.string().nullable(),
+    }),
+  ),
+});
+
+/** An empty name goes back to the label. */
+export const renameSpeakerSchema = z.object({ name: z.string().trim().max(80) });

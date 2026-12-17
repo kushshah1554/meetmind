@@ -8,6 +8,7 @@ import {
   mediaFiles,
   meetings,
   processingJobs,
+  speakers,
   transcriptSegments,
   workspaces,
 } from '@meetmind/db';
@@ -17,7 +18,12 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
 import { RateLimited } from './processing.js';
-import { groqProvider, localProvider, type TranscriptionProvider } from './providers.js';
+import {
+  type Diarizer,
+  groqProvider,
+  localProvider,
+  type TranscriptionProvider,
+} from './providers.js';
 import { transcribeStage } from './transcribe.js';
 
 const containers: StartedTestContainer[] = [];
@@ -108,6 +114,15 @@ async function meeting() {
   await db
     .insert(processingJobs)
     .values({ workspaceId, meetingId, stage: 'transcribe', status: 'active' });
+  // The whole recording, which diarization listens to.
+  await db.insert(mediaFiles).values({
+    workspaceId,
+    meetingId,
+    kind: 'audio',
+    storageKey: `${meetingId}/audio`,
+    mime: 'audio/webm',
+    size: 5,
+  });
   for (const [i, offsetMs] of [0, 597_000].entries()) {
     const storageKey = `${meetingId}/${i}`;
     await s3.send(new PutObjectCommand({ Bucket: 'test', Key: storageKey, Body: 'audio' }));
@@ -122,11 +137,15 @@ async function meeting() {
     });
   }
   const done: Record<string, unknown> = {};
-  const run = (provider: TranscriptionProvider) =>
-    transcribeStage({ db, provider })({ meetingId, workspaceId }, new AbortController().signal, {
-      done,
-      save: async (key, value) => void (done[key] = value),
-    });
+  const run = (provider: TranscriptionProvider, diarizer?: Diarizer) =>
+    transcribeStage({ db, provider, diarizer })(
+      { meetingId, workspaceId },
+      new AbortController().signal,
+      {
+        done,
+        save: async (key, value) => void (done[key] = value),
+      },
+    );
   const saved = async () => ({
     provider: (
       await db.select().from(processingJobs).where(eq(processingJobs.meetingId, meetingId))
@@ -139,7 +158,7 @@ async function meeting() {
         .orderBy(asc(transcriptSegments.startMs))
     ).map((s) => [s.startMs, s.endMs, s.text]),
   });
-  return { run, saved, done };
+  return { run, saved, done, meetingId };
 }
 
 const expected = [
@@ -181,6 +200,55 @@ test('a rate limit keeps the finished chunks for the next run', async () => {
   await run(limited);
   expect(asked).toHaveLength(1);
   expect((await saved()).segments).toEqual(expected);
+});
+
+test('speakers are saved and keep their names; a failure keeps the transcript', async () => {
+  const provider = localProvider(url);
+  const { run, saved, meetingId } = await meeting();
+  const twoVoices: Diarizer = async () => [
+    { startMs: 0, endMs: 100_000, speaker: 'x' },
+    { startMs: 600_000, endMs: 700_000, speaker: 'y' },
+  ];
+  const stored = async () => {
+    const rows = await db
+      .select({
+        label: speakers.label,
+        name: speakers.displayName,
+        start: transcriptSegments.startMs,
+      })
+      .from(transcriptSegments)
+      .leftJoin(speakers, eq(speakers.id, transcriptSegments.speakerId))
+      .where(eq(transcriptSegments.meetingId, meetingId))
+      .orderBy(asc(transcriptSegments.startMs));
+    return rows.map((r) => [r.start, r.label, r.name]);
+  };
+  const diarizeJob = async () => {
+    const jobs = await db
+      .select()
+      .from(processingJobs)
+      .where(eq(processingJobs.meetingId, meetingId));
+    const job = jobs.find((j) => j.stage === 'diarize')!;
+    return [job.status, job.error];
+  };
+
+  await run(provider, twoVoices);
+  await db.update(speakers).set({ displayName: 'Priya' }).where(eq(speakers.meetingId, meetingId));
+  await run(provider, twoVoices);
+  expect(await stored()).toEqual([
+    [10_000, 'SPEAKER_00', 'Priya'],
+    [607_000, 'SPEAKER_01', 'Priya'],
+  ]);
+  expect(await diarizeJob()).toEqual(['completed', null]);
+
+  await run(provider, async () => {
+    throw new Error('no model');
+  });
+  expect((await saved()).segments).toEqual(expected);
+  expect(await stored()).toEqual([
+    [10_000, null, null],
+    [607_000, null, null],
+  ]);
+  expect(await diarizeJob()).toEqual(['failed', 'no model']);
 });
 
 test('retries a service error but not a refused file', async () => {

@@ -4,7 +4,7 @@ const middle = (x: { startMs: number; endMs: number }) => (x.startMs + x.endMs) 
 const bare = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 /** The segment cut down to `keep`, a run of its words. */
-function cut(segment: Segment, keep: Word[]): Segment | null {
+export function cut(segment: Segment, keep: Word[]): Segment | null {
   if (!keep.length) return null;
   if (keep.length === segment.words.length) return segment;
   // The segment's text has punctuation that the words may lack, so cut the text if it lines up.

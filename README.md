@@ -40,6 +40,16 @@ Speech is transcribed by `services/transcriber` with the model named in `WHISPER
 
 To use Groq's hosted Whisper instead, set `TRANSCRIPTION_PROVIDER=groq` and `GROQ_API_KEY` in `.env`; your audio is then sent to Groq. There is no automatic fallback between the two.
 
+### Speaker labels (optional, off by default)
+
+The transcript can say who spoke, using [pyannote community-1](https://huggingface.co/pyannote/speaker-diarization-community-1):
+
+1. Accept the model's conditions on that page and create a read token in your Hugging Face settings.
+2. `cd services/transcriber && uv sync --group diarize`
+3. Set `DIARIZE=true` and `HF_TOKEN=...` in `.env`, then restart `pnpm dev`.
+
+If it fails, the meeting keeps its transcript without names. It is off by default because it is slow on a CPU and needs the extra setup above. In one test on a laptop, a 4:24 interview with four people was ready within 4 minutes of upload (including Groq transcription). All four were found, with a few turns given to the wrong person.
+
 GitHub login is optional: create an OAuth app with the redirect URI `http://localhost:3000/api/auth/callback/github` and put its ID and secret in `.env`.
 
 ## Commands

@@ -1,5 +1,13 @@
 import { CreateBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { createDb, eq, memberships, meetings, processingJobs } from '@meetmind/db';
+import {
+  createDb,
+  eq,
+  memberships,
+  meetings,
+  processingJobs,
+  speakers,
+  transcriptSegments,
+} from '@meetmind/db';
 import { loadEnv } from '@meetmind/shared/env';
 import { Queue } from 'bullmq';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
@@ -356,6 +364,46 @@ test('Bull Board is for admins only', async () => {
   expect((await pause('http://evil.test')).statusCode).toBe(403);
   expect((await pause('http://web.test')).statusCode).toBe(200);
   await admin.close();
+});
+
+test('a transcript is private to its workspace, and naming a speaker renames their lines', async () => {
+  const me = await newUser('talk@example.com', '203.0.113.50');
+  const other = await newUser('talk2@example.com', '203.0.113.51');
+  const db = createDb(databaseUrl);
+  const [meeting] = await db
+    .insert(meetings)
+    .values({ workspaceId: me.workspaceId, title: 'Standup' })
+    .returning();
+  const ids = { workspaceId: me.workspaceId, meetingId: meeting!.id };
+  const [speaker] = await db
+    .insert(speakers)
+    .values({ ...ids, label: 'SPEAKER_00' })
+    .returning();
+  await db
+    .insert(transcriptSegments)
+    .values({ ...ids, speakerId: speaker!.id, startMs: 0, endMs: 900, text: 'Hi.' });
+  await db.$client.end();
+
+  const url = `/meetings/${meeting!.id}`;
+  const read = (cookie: string) => app.inject({ url: `${url}/transcript`, headers: { cookie } });
+  const rename = (cookie: string, name: string) =>
+    app.inject({
+      method: 'PATCH',
+      url: `${url}/speakers/${speaker!.id}`,
+      headers: { cookie, origin: 'http://web.test' },
+      payload: { name },
+    });
+
+  expect((await read(other.cookie)).statusCode).toBe(404);
+  expect((await rename(other.cookie, 'Mallory')).statusCode).toBe(404);
+  expect((await rename(me.cookie, 'x'.repeat(81))).statusCode).toBe(400);
+  expect((await rename(me.cookie, ' Priya ')).statusCode).toBe(204);
+  expect((await read(me.cookie)).json()).toMatchObject({
+    title: 'Standup',
+    speakersFailed: false,
+    speakers: [{ label: 'SPEAKER_00', name: 'Priya' }],
+    segments: [{ text: 'Hi.', speakerId: speaker!.id }],
+  });
 });
 
 // Last: it stops Postgres.

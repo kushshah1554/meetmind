@@ -6,19 +6,25 @@ import {
   inArray,
   mediaFiles,
   processingJobs,
+  speakers,
   transcriptSegments,
 } from '@meetmind/db';
 import { UnrecoverableError } from 'bullmq';
 import { OVERLAP_S } from './media.js';
 import { mergeParts } from './merge.js';
 import type { Handler } from './processing.js';
-import type { Segment, TranscriptionProvider } from './providers.js';
+import type { Diarizer, Segment, TranscriptionProvider } from './providers.js';
+import { assignSpeakers, type Labelled } from './speakers.js';
+
+// Leaves room in the stage's own timeout, so a stuck diarization cannot fail the meeting.
+const DIARIZE_TIMEOUT_MS = 60 * 60_000;
 
 export function transcribeStage(deps: {
   db: ReturnType<typeof createDb>;
   provider: TranscriptionProvider;
+  diarizer?: Diarizer;
 }): Handler {
-  const { db, provider } = deps;
+  const { db, provider, diarizer } = deps;
 
   return async ({ meetingId, workspaceId }, signal, checkpoint) => {
     // Recorded before the work, so a failed or waiting job also says who it was using.
@@ -63,17 +69,24 @@ export function transcribeStage(deps: {
       parts.push({ offsetMs: part.offsetMs, segments });
     }
 
-    const rows = mergeParts(parts, OVERLAP_S * 1000).map(
-      ({ startMs, endMs, text, confidence }) => ({
-        workspaceId,
-        meetingId,
-        startMs,
-        endMs,
-        text,
-        confidence,
-      }),
-    );
+    const merged = mergeParts(parts, OVERLAP_S * 1000);
+    let segments: Labelled[] = merged.map((s) => ({ ...s, speaker: null }));
+    let diarizationError: string | null = null;
+    if (diarizer) {
+      try {
+        const audio = files.find((f) => f.kind === 'audio')!;
+        const timeout = AbortSignal.any([signal, AbortSignal.timeout(DIARIZE_TIMEOUT_MS)]);
+        segments = assignSpeakers(merged, await diarizer(audio.storageKey, timeout));
+      } catch (error) {
+        signal.throwIfAborted();
+        // The transcript is worth keeping without names; the job records why there are none.
+        diarizationError = (error as Error).message.slice(0, 1000);
+        console.error(`worker: ${meetingId} has no speaker labels: ${diarizationError}`);
+      }
+    }
+
     signal.throwIfAborted();
+    const meeting = { workspaceId, meetingId };
     // Replaced as a whole, so running the job again cannot duplicate anything.
     await db.transaction(async (tx) => {
       await tx
@@ -84,8 +97,39 @@ export function transcribeStage(deps: {
             eq(transcriptSegments.workspaceId, workspaceId),
           ),
         );
+      // Existing speakers are kept, and with them the names people typed.
+      const labels = [...new Set(segments.flatMap((s) => s.speaker ?? []))];
+      if (labels.length) {
+        await tx
+          .insert(speakers)
+          .values(labels.map((label) => ({ ...meeting, label })))
+          .onConflictDoNothing();
+      }
+      const known = await tx.select().from(speakers).where(eq(speakers.meetingId, meetingId));
+      const idOf = new Map(known.map((s) => [s.label, s.id]));
+      const rows = segments.map(({ startMs, endMs, text, confidence, speaker }) => ({
+        ...meeting,
+        speakerId: speaker === null ? null : idOf.get(speaker),
+        startMs,
+        endMs,
+        text,
+        confidence,
+      }));
       if (rows.length) await tx.insert(transcriptSegments).values(rows);
+      if (diarizer) {
+        const outcome = {
+          status: diarizationError ? 'failed' : 'completed',
+          error: diarizationError,
+        };
+        await tx
+          .insert(processingJobs)
+          .values({ ...meeting, stage: 'diarize', attempts: 1, ...outcome })
+          .onConflictDoUpdate({
+            target: [processingJobs.meetingId, processingJobs.stage],
+            set: outcome,
+          });
+      }
     });
-    console.log(`worker: ${meetingId} saved ${rows.length} segments`);
+    console.log(`worker: ${meetingId} saved ${segments.length} segments`);
   };
 }

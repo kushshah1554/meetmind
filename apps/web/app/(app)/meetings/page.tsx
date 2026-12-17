@@ -2,6 +2,7 @@
 
 import { meetingListSchema } from '@meetmind/shared';
 import { useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
 import { EmptyState } from '@/components/empty-state';
 import { Button } from '@/components/ui/button';
 import { UploadForm } from '@/components/upload-form';
@@ -39,7 +40,9 @@ export default function MeetingsPage() {
         <ul className="divide-y rounded-lg border">
           {data.items.map((meeting) => (
             <li key={meeting.id} className="flex justify-between gap-4 px-4 py-3">
-              <span>{meeting.title}</span>
+              <Link href={`/meetings/${meeting.id}`} className="underline-offset-4 hover:underline">
+                {meeting.title}
+              </Link>
               <span className="text-sm text-muted-foreground">
                 {meeting.durationMs !== null && `${clock(meeting.durationMs)} · `}
                 {meeting.status}
