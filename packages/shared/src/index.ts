@@ -90,3 +90,19 @@ export const transcriptViewSchema = z.object({
 
 /** An empty name goes back to the label. */
 export const renameSpeakerSchema = z.object({ name: z.string().trim().max(80) });
+
+/** Sent on GET /meetings/:id/events each time it changes. */
+export const meetingProgressSchema = z.object({
+  status: z.enum(MEETING_STATUSES),
+  stages: z.array(
+    z.object({ stage: z.string(), status: z.string(), progress: z.number().nullable() }),
+  ),
+});
+export type MeetingProgress = z.infer<typeof meetingProgressSchema>;
+
+export const meetingAudioSchema = z.object({
+  /** Temporary link straight to storage. */
+  url: z.string(),
+  /** Loudness from 0 to 1 in equal slices of the recording, for the waveform. */
+  peaks: z.array(z.number()),
+});

@@ -23,21 +23,26 @@ export function transcribeStage(deps: {
   db: ReturnType<typeof createDb>;
   provider: TranscriptionProvider;
   diarizer?: Diarizer;
+  notify?: (meetingId: string) => void;
 }): Handler {
-  const { db, provider, diarizer } = deps;
+  const { db, provider, diarizer, notify } = deps;
 
   return async ({ meetingId, workspaceId }, signal, checkpoint) => {
+    const update = async (values: { provider?: string; progress: number | null }) => {
+      await db
+        .update(processingJobs)
+        .set(values)
+        .where(
+          and(
+            eq(processingJobs.meetingId, meetingId),
+            eq(processingJobs.workspaceId, workspaceId),
+            eq(processingJobs.stage, 'transcribe'),
+          ),
+        );
+      notify?.(meetingId);
+    };
     // Recorded before the work, so a failed or waiting job also says who it was using.
-    await db
-      .update(processingJobs)
-      .set({ provider: provider.name })
-      .where(
-        and(
-          eq(processingJobs.meetingId, meetingId),
-          eq(processingJobs.workspaceId, workspaceId),
-          eq(processingJobs.stage, 'transcribe'),
-        ),
-      );
+    await update({ provider: provider.name, progress: null });
 
     const files = await db
       .select()
@@ -67,12 +72,25 @@ export function transcribeStage(deps: {
         await checkpoint.save(key, segments);
       }
       parts.push({ offsetMs: part.offsetMs, segments });
+      // Counted in chunks: a recording in one piece has nothing to show in between.
+      if (audio.length > 1) {
+        await update({ progress: Math.round((parts.length / audio.length) * 100) });
+      }
     }
 
     const merged = mergeParts(parts, OVERLAP_S * 1000);
     let segments: Labelled[] = merged.map((s) => ({ ...s, speaker: null }));
     let diarizationError: string | null = null;
     if (diarizer) {
+      // Its own row, so the page can say what is taking the time.
+      await db
+        .insert(processingJobs)
+        .values({ workspaceId, meetingId, stage: 'diarize', status: 'active', attempts: 1 })
+        .onConflictDoUpdate({
+          target: [processingJobs.meetingId, processingJobs.stage],
+          set: { status: 'active', error: null },
+        });
+      notify?.(meetingId);
       try {
         const audio = files.find((f) => f.kind === 'audio')!;
         const timeout = AbortSignal.any([signal, AbortSignal.timeout(DIARIZE_TIMEOUT_MS)]);

@@ -37,16 +37,18 @@ export function startWorkers(options: {
   timeouts?: Partial<Record<Stage, number>>;
   /** Most jobs a stage may start per `duration` ms. A stage needs one to throw RateLimited. */
   limiters?: Partial<Record<Stage, { max: number; duration: number }>>;
+  /** Told after a meeting's progress is written. It must not throw. */
+  notify?: (meetingId: string) => void;
 }) {
-  const { connection, db, handlers } = options;
+  const { connection, db, handlers, notify } = options;
   const timeouts = { ...TIMEOUT_MS, ...options.timeouts };
 
-  const setStage = (
+  const setStage = async (
     stage: Stage,
     { meetingId, workspaceId }: StageData,
     values: { status: string; attempts: number; error: string | null },
-  ) =>
-    db
+  ) => {
+    await db
       .update(processingJobs)
       .set(values)
       .where(
@@ -56,13 +58,15 @@ export function startWorkers(options: {
           eq(processingJobs.stage, stage),
         ),
       );
+    notify?.(meetingId);
+  };
 
-  const setMeeting = (
+  const setMeeting = async (
     { meetingId, workspaceId }: StageData,
     status: MeetingStatus,
     from: MeetingStatus[],
-  ) =>
-    db
+  ) => {
+    await db
       .update(meetings)
       .set({ status })
       .where(
@@ -72,6 +76,8 @@ export function startWorkers(options: {
           inArray(meetings.status, from),
         ),
       );
+    notify?.(meetingId);
+  };
 
   // Status writes made from events, which BullMQ does not wait for; close() does.
   const pending = new Set<Promise<unknown>>();

@@ -1,12 +1,14 @@
 import {
   createdMeetingSchema,
   createMeetingSchema,
+  meetingAudioSchema,
   meetingListSchema,
   renameSpeakerSchema,
   transcriptViewSchema,
   uploadPlanSchema,
 } from '@meetmind/shared';
 import type { FastifyRequest } from 'fastify';
+import type { OutgoingHttpHeaders } from 'node:http';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Auth } from '../auth.js';
@@ -14,9 +16,15 @@ import { httpError, problemSchema } from '../problem.js';
 import type { MeetingRepository } from '../repositories/meetings.js';
 import type { WorkspaceRepository } from '../repositories/workspaces.js';
 import { requireAuth } from '../require-auth.js';
+import type { PlaybackService } from '../services/playback.js';
+import type { ProgressFeed } from '../services/progress.js';
 import type { UploadService } from '../services/uploads.js';
 
 const params = z.object({ id: z.uuid() });
+// Keeps proxies from closing a quiet stream.
+const PING_MS = 15_000;
+// Then the browser reconnects by itself, which checks the session again.
+const STREAM_MS = 10 * 60_000;
 
 // Runs after requireAuth.
 const requireWriter = async (request: FastifyRequest) => {
@@ -28,7 +36,9 @@ export const meetingRoutes: FastifyPluginAsyncZod<{
   workspaces: WorkspaceRepository;
   meetings: MeetingRepository;
   uploads: UploadService;
-}> = async (app, { auth, workspaces, meetings, uploads }) => {
+  playback: PlaybackService;
+  feed: ProgressFeed;
+}> = async (app, { auth, workspaces, meetings, uploads, playback, feed }) => {
   const writer = [requireAuth(auth, workspaces), requireWriter];
 
   app.post(
@@ -98,6 +108,73 @@ export const meetingRoutes: FastifyPluginAsyncZod<{
       const found = await meetings.transcript(request.params.id, request.workspaceId);
       if (!found) throw httpError(404, 'No such meeting');
       return found;
+    },
+  );
+
+  app.get(
+    '/meetings/:id/events',
+    {
+      preHandler: requireAuth(auth, workspaces),
+      schema: {
+        tags: ['meetings'],
+        summary: 'Server-Sent Events: the processing progress, now and on every change',
+        params,
+      },
+    },
+    async (request, reply) => {
+      const read = () => meetings.progress(request.params.id, request.workspaceId);
+      if (!(await read())) throw httpError(404, 'No such meeting');
+
+      reply.hijack();
+      const stream = reply.raw;
+      if (stream.destroyed) return;
+      stream.writeHead(200, {
+        ...(reply.getHeaders() as OutgoingHttpHeaders),
+        'content-type': 'text/event-stream',
+        // no-transform: the Next.js proxy would otherwise compress, and so hold back, events.
+        'cache-control': 'no-cache, no-transform',
+      });
+      // One read at a time, so an older answer never lands after a newer one.
+      let last = Promise.resolve();
+      const changed = () => {
+        last = last
+          .then(async () => {
+            const now = await read();
+            if (now && !stream.writableEnded) stream.write(`data: ${JSON.stringify(now)}\n\n`);
+          })
+          .catch((err) => {
+            request.log.warn({ err }, 'progress stream failed');
+            stream.end(); // the browser reconnects
+          });
+      };
+      const end = () => void stream.end();
+      const stop = feed.watch(request.params.id, { changed, end });
+      const ping = setInterval(() => stream.write(': ping\n\n'), PING_MS);
+      const expiry = setTimeout(end, STREAM_MS);
+      stream.on('close', () => {
+        stop();
+        clearInterval(ping);
+        clearTimeout(expiry);
+      });
+      changed();
+    },
+  );
+
+  app.get(
+    '/meetings/:id/audio',
+    {
+      preHandler: requireAuth(auth, workspaces),
+      schema: {
+        tags: ['meetings'],
+        summary: 'A temporary link to play the recording, and its waveform',
+        params,
+        response: { 200: meetingAudioSchema },
+      },
+    },
+    async (request) => {
+      const key = await meetings.audioKey(request.params.id, request.workspaceId);
+      if (!key) throw httpError(404, 'No audio for this meeting');
+      return playback(key);
     },
   );
 

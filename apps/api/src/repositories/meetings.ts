@@ -76,6 +76,38 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
     };
   },
 
+  /** Where the meeting is in processing, or undefined if the workspace has no such meeting. */
+  async progress(meetingId: string, workspaceId: string) {
+    const rows = await db
+      .select({ status: meetings.status, job: processingJobs })
+      .from(meetings)
+      .leftJoin(processingJobs, eq(processingJobs.meetingId, meetings.id))
+      .where(and(eq(meetings.id, meetingId), eq(meetings.workspaceId, workspaceId)));
+    if (!rows[0]) return;
+    return {
+      status: rows[0].status,
+      // Without the error texts: they can name hosts and keys.
+      stages: rows.flatMap(({ job }) =>
+        job ? [{ stage: job.stage, status: job.status, progress: job.progress }] : [],
+      ),
+    };
+  },
+
+  /** The storage key of the processed audio, once there is one. */
+  async audioKey(meetingId: string, workspaceId: string) {
+    const [file] = await db
+      .select({ storageKey: mediaFiles.storageKey })
+      .from(mediaFiles)
+      .where(
+        and(
+          eq(mediaFiles.meetingId, meetingId),
+          eq(mediaFiles.workspaceId, workspaceId),
+          eq(mediaFiles.kind, 'audio'),
+        ),
+      );
+    return file?.storageKey;
+  },
+
   /** False if the workspace has no such speaker in that meeting. */
   async renameSpeaker(
     ids: { meetingId: string; speakerId: string; workspaceId: string },

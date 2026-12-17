@@ -327,6 +327,7 @@ export const processingJobs = pgTable(
     status: text().notNull(),
     provider: text(), // who did the work, where there is a choice (transcribe: local or groq)
     attempts: integer().notNull().default(0),
+    progress: integer(), // percent, for a stage that can tell
     error: text(),
     createdAt: createdAt(),
   },

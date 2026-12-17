@@ -137,8 +137,19 @@ async function meeting() {
     });
   }
   const done: Record<string, unknown> = {};
+  const progress: (number | null)[] = [];
+  // Reads the row each time the page would be told to.
+  const reads: Promise<unknown>[] = [];
+  const notify = () =>
+    void reads.push(
+      db
+        .select()
+        .from(processingJobs)
+        .where(eq(processingJobs.meetingId, meetingId))
+        .then((rows) => progress.push(rows.find((r) => r.stage === 'transcribe')!.progress)),
+    );
   const run = (provider: TranscriptionProvider, diarizer?: Diarizer) =>
-    transcribeStage({ db, provider, diarizer })(
+    transcribeStage({ db, provider, diarizer, notify })(
       { meetingId, workspaceId },
       new AbortController().signal,
       {
@@ -158,7 +169,8 @@ async function meeting() {
         .orderBy(asc(transcriptSegments.startMs))
     ).map((s) => [s.startMs, s.endMs, s.text]),
   });
-  return { run, saved, done, meetingId };
+  const seen = async () => (await Promise.all(reads), progress);
+  return { run, saved, done, seen, meetingId };
 }
 
 const expected = [
@@ -172,8 +184,9 @@ test('either provider saves the same segments, once, and says which it was', asy
     groqProvider({ apiKey: 'key', s3, bucket: 'test', baseUrl: url }),
   ];
   for (const provider of providers) {
-    const { run, saved, done } = await meeting();
+    const { run, saved, done, seen } = await meeting();
     await run(provider);
+    expect((await seen()).at(-1)).toBe(100);
     Object.keys(done).forEach((key) => delete done[key]);
     await run(provider); // a second run replaces, it does not add
     expect(await saved()).toEqual({ provider: provider.name, segments: expected });

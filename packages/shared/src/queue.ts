@@ -5,6 +5,9 @@ export const STAGES = ['media', 'transcribe', 'analyze', 'embed'] as const;
 export type Stage = (typeof STAGES)[number];
 export type StageData = { meetingId: string; workspaceId: string };
 
+/** Redis channel. The message is the id of a meeting whose progress changed. */
+export const PROGRESS_CHANNEL = 'meeting-progress';
+
 const JOB_OPTIONS: JobsOptions = {
   attempts: 3,
   backoff: { type: 'exponential', delay: 5_000 },

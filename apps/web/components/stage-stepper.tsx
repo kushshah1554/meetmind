@@ -1,0 +1,53 @@
+import type { MeetingProgress } from '@meetmind/shared';
+import { cn } from '@/lib/utils';
+
+const STEPS = ['Uploaded', 'Processing audio', 'Transcribing', 'Analyzing', 'Ready'];
+
+export function StageStepper({ status, stages }: MeetingProgress) {
+  const stage = (name: string) => stages.find((s) => s.stage === name);
+  const done = (name: string) => stage(name)?.status === 'completed';
+  // Analyzing covers every stage after the transcript.
+  const current =
+    status === 'ready'
+      ? STEPS.length
+      : status === 'uploading'
+        ? 0
+        : !done('media')
+          ? 1
+          : !done('transcribe')
+            ? 2
+            : 3;
+  const transcribing =
+    stage('diarize')?.status === 'active'
+      ? 'Identifying speakers'
+      : stage('transcribe')?.progress != null
+        ? `Transcribing ${stage('transcribe')!.progress}%`
+        : 'Transcribing';
+
+  return (
+    <div className="mb-6 text-sm">
+      <ol aria-label="Progress" className="flex flex-wrap gap-x-2 gap-y-1">
+        {STEPS.map((label, i) => (
+          <li
+            key={label}
+            aria-current={i === current ? 'step' : undefined}
+            className={cn(
+              'after:ml-2 after:text-muted-foreground after:content-["→"] last:after:content-none',
+              i > current && 'text-muted-foreground',
+              i === current && 'font-semibold',
+              i === current && status === 'failed' && 'text-destructive',
+            )}
+          >
+            {i < current && '✓ '}
+            {i === 2 && current === 2 ? transcribing : label}
+          </li>
+        ))}
+      </ol>
+      <p role="status" className="mt-1 text-muted-foreground">
+        {status === 'failed' && `Processing failed while: ${STEPS[current]?.toLowerCase()}.`}
+        {status === 'queued' && 'Waiting in the queue…'}
+        {status === 'uploading' && 'The upload has not finished.'}
+      </p>
+    </div>
+  );
+}

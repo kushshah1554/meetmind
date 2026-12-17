@@ -1,12 +1,21 @@
 'use client';
 
-import { transcriptViewSchema } from '@meetmind/shared';
+import {
+  meetingAudioSchema,
+  meetingProgressSchema,
+  transcriptViewSchema,
+  type MeetingProgress,
+} from '@meetmind/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
+import { AudioPlayer } from '@/components/audio-player';
 import { EmptyState } from '@/components/empty-state';
+import { StageStepper } from '@/components/stage-stepper';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { apiGet } from '@/lib/api';
+import { cn } from '@/lib/utils';
 
 // 3723000 -> "1:02:03"
 const clock = (ms: number) =>
@@ -23,6 +32,35 @@ export default function MeetingPage() {
     queryKey,
     queryFn: () => apiGet(`/meetings/${encodeURIComponent(id)}/transcript`, transcriptViewSchema),
   });
+  const [progress, setProgress] = useState<MeetingProgress>();
+  useEffect(() => {
+    // EventSource reconnects by itself, and each connection starts with the current state.
+    const source = new EventSource(`/api/meetings/${encodeURIComponent(id)}/events`);
+    let seen = '';
+    source.onmessage = (event) => {
+      const next = meetingProgressSchema.parse(JSON.parse(event.data));
+      setProgress(next);
+      // A finished stage may have saved a transcript.
+      const finished = next.stages.filter((s) => s.status === 'completed').length;
+      if (seen !== (seen = `${next.status} ${finished}`)) {
+        void client.invalidateQueries({ queryKey: ['transcript', id] });
+      }
+      if (next.status === 'ready' || next.status === 'failed') source.close();
+    };
+    return () => source.close();
+  }, [id, client]);
+
+  const audio = useQuery({
+    queryKey: ['audio', id],
+    queryFn: () => apiGet(`/meetings/${encodeURIComponent(id)}/audio`, meetingAudioSchema),
+    enabled:
+      progress?.status === 'ready' ||
+      progress?.stages.some((s) => s.stage === 'media' && s.status === 'completed') === true,
+    staleTime: Infinity, // a new link would restart the player
+  });
+  const player = useRef<HTMLAudioElement>(null);
+  const [playingId, setPlayingId] = useState<string>();
+
   const rename = useMutation({
     mutationFn: async ({ speakerId, name }: { speakerId: string; name: string }) => {
       const response = await fetch(
@@ -45,6 +83,16 @@ export default function MeetingPage() {
   return (
     <>
       <h1 className="mb-4 text-2xl font-semibold">{data.title}</h1>
+      {progress && <StageStepper {...progress} />}
+      {audio.data && (
+        <div className="sticky top-0 z-10 mb-6 bg-background py-2">
+          <AudioPlayer
+            {...audio.data}
+            audioRef={player}
+            onTime={(ms) => setPlayingId(data.segments.findLast((s) => s.startMs <= ms)?.id)}
+          />
+        </div>
+      )}
       {data.speakersFailed && (
         <p className="mb-4 text-sm text-muted-foreground">
           Speakers could not be identified, so the transcript has no names.
@@ -82,18 +130,33 @@ export default function MeetingPage() {
         </section>
       )}
       {data.segments.length === 0 ? (
-        <EmptyState title="No transcript yet">Reload once the meeting is ready.</EmptyState>
+        <EmptyState title="No transcript yet">It appears here once it is written.</EmptyState>
       ) : (
-        <ol className="space-y-3">
+        <ol className="space-y-1">
           {data.segments.map((segment) => (
-            <li key={segment.id} className="flex gap-3">
-              <span className="w-16 shrink-0 text-sm text-muted-foreground">
-                {clock(segment.startMs)}
-              </span>
-              <p>
-                {segment.speakerId && <strong>{names.get(segment.speakerId)}: </strong>}
-                {segment.text}
-              </p>
+            <li key={segment.id}>
+              <button
+                type="button"
+                aria-current={segment.id === playingId ? 'true' : undefined}
+                className={cn(
+                  'flex w-full gap-3 rounded-md px-2 py-1 text-left hover:bg-muted',
+                  segment.id === playingId && 'bg-accent',
+                )}
+                onClick={() => {
+                  if (!player.current) return;
+                  // A hair past the start, so rounding cannot highlight the line before.
+                  player.current.currentTime = (segment.startMs + 1) / 1000;
+                  void player.current.play();
+                }}
+              >
+                <span className="w-16 shrink-0 text-sm text-muted-foreground">
+                  {clock(segment.startMs)}
+                </span>
+                <span>
+                  {segment.speakerId && <strong>{names.get(segment.speakerId)}: </strong>}
+                  {segment.text}
+                </span>
+              </button>
             </li>
           ))}
         </ol>

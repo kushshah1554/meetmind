@@ -6,17 +6,19 @@ Turns meeting recordings into searchable transcripts, summaries, decisions and a
 
 The diagram shows the target design; see the status below for what exists today.
 
-## Status: v0.1.0 (foundation)
+![Uploading a recording and reading its transcript](docs/demo.gif)
+
+## Status: v0.2.0 (uploads and transcription)
 
 Working now:
 
 - Sign up and log in (email and password, or GitHub), with a personal workspace per user
-- Workspace-scoped API with OpenAPI docs and health checks
-- App shell with an empty Meetings page
-- Database schema and migrations
-- Local infrastructure in Docker
+- Upload audio or video straight to storage, with resume for large files
+- Background processing with retries and live progress
+- Transcripts from a local Whisper model or Groq, with optional speaker labels
+- A meeting page with an audio player, waveform and clickable transcript
 
-Next: uploads and transcription, then summaries and action items, then search and Q&A. See the [product requirements](docs/PRD.md).
+Next: summaries and action items, then search and Q&A. See the [product requirements](docs/PRD.md).
 
 ## Quickstart
 
@@ -70,7 +72,7 @@ GitHub login is optional: create an OAuth app with the redirect URI `http://loca
 | ---------------------- | ------------------------------------------- |
 | `apps/web`             | Next.js frontend                            |
 | `apps/api`             | Fastify API: routes, services, repositories |
-| `apps/worker`          | Background jobs (from week 2)               |
+| `apps/worker`          | Background jobs                             |
 | `services/transcriber` | Python transcription service                |
 | `packages/db`          | Drizzle schema, migrations, client          |
 | `packages/shared`      | Zod schemas and environment validation      |

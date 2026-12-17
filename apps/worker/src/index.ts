@@ -2,7 +2,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { S3Client } from '@aws-sdk/client-s3';
 import { createDb } from '@meetmind/db';
 import { loadEnv } from '@meetmind/shared/env';
-import { STAGES, type Stage } from '@meetmind/shared/queue';
+import { PROGRESS_CHANNEL, STAGES, type Stage } from '@meetmind/shared/queue';
+import { Redis } from 'ioredis';
 import { mediaStage } from './media.js';
 import { type Handler, startWorkers } from './processing.js';
 import { groqProvider, localDiarizer, localProvider } from './providers.js';
@@ -19,6 +20,14 @@ const s3 = new S3Client({
   requestChecksumCalculation: 'WHEN_REQUIRED',
   credentials: { accessKeyId: env.S3_ACCESS_KEY_ID, secretAccessKey: env.S3_SECRET_ACCESS_KEY },
 });
+
+// A lost message only delays what an open page shows, so it never fails a job.
+const publisher = new Redis(env.REDIS_URL);
+publisher.on('error', (err) => console.error('worker: redis', err.message));
+const notify = (meetingId: string) =>
+  void publisher
+    .publish(PROGRESS_CHANNEL, meetingId)
+    .catch((err) => console.error('worker: could not publish progress', err.message));
 
 // Dummy stages until the real ones arrive (analyze and embed).
 const dummy =
@@ -46,9 +55,11 @@ const workers = startWorkers({
       db,
       provider,
       diarizer: env.DIARIZE ? localDiarizer(env.TRANSCRIBER_URL) : undefined,
+      notify,
     }),
   },
   // Groq allows few requests a minute; its 429 answers are handled on top of this.
+  notify,
   limiters: provider.name === 'groq' ? { transcribe: { max: 10, duration: 60_000 } } : {},
 });
 console.log(`worker: listening on ${STAGES.join(', ')}; transcribing with ${provider.name}`);
@@ -65,6 +76,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     void workers
       .close()
       .then(() => db.$client.end())
+      .then(() => publisher.disconnect())
       .then(() => process.exit(0));
   });
 }

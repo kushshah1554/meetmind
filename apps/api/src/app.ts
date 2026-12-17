@@ -26,6 +26,8 @@ import { authRoutes } from './routes/auth.js';
 import { healthRoutes } from './routes/health.js';
 import { meRoutes } from './routes/me.js';
 import { meetingRoutes } from './routes/meetings.js';
+import { playbackService } from './services/playback.js';
+import { progressFeed } from './services/progress.js';
 import { uploadService } from './services/uploads.js';
 
 export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] = true) {
@@ -94,7 +96,11 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
   await app.register(meRoutes, { auth, workspaces });
   const meetings = meetingRepository(db);
   const uploads = uploadService(meetings, s3, env.S3_BUCKET, (flow) => flows.add(flow));
-  await app.register(meetingRoutes, { auth, workspaces, meetings, uploads });
+  const playback = playbackService(s3, env.S3_BUCKET);
+  const feed = progressFeed(redis, (err) => app.log.warn({ err }, 'redis subscriber error'));
+  // Open event streams would otherwise keep the server from closing.
+  app.addHook('preClose', async () => feed.close());
+  await app.register(meetingRoutes, { auth, workspaces, meetings, uploads, playback, feed });
 
   await app.register(adminRoutes, {
     auth,

@@ -3,13 +3,16 @@ import {
   createDb,
   eq,
   memberships,
+  mediaFiles,
   meetings,
   processingJobs,
   speakers,
   transcriptSegments,
 } from '@meetmind/db';
 import { loadEnv } from '@meetmind/shared/env';
+import { PROGRESS_CHANNEL } from '@meetmind/shared/queue';
 import { Queue } from 'bullmq';
+import { Redis } from 'ioredis';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
@@ -405,6 +408,58 @@ test('a transcript is private to its workspace, and naming a speaker renames the
     segments: [{ text: 'Hi.', speakerId: speaker!.id }],
   });
 });
+
+test('progress streams as it changes, and audio is private to its workspace', async () => {
+  const me = await newUser('live@example.com', '203.0.113.60');
+  const other = await newUser('live2@example.com', '203.0.113.61');
+  const db = createDb(databaseUrl);
+  const [meeting] = await db
+    .insert(meetings)
+    .values({ workspaceId: me.workspaceId, title: 'Planning', status: 'processing' })
+    .returning();
+  const ids = { workspaceId: me.workspaceId, meetingId: meeting!.id };
+  await db.insert(processingJobs).values({ ...ids, stage: 'transcribe', status: 'active' });
+
+  const server = await buildApp(env, false);
+  const base = await server.listen({ port: 0 });
+  const open = (cookie: string) =>
+    fetch(`${base}/meetings/${meeting!.id}/events`, { headers: { cookie } });
+  expect((await open(other.cookie)).status).toBe(404);
+  const response = await open(me.cookie);
+  expect(response.headers.get('content-type')).toBe('text/event-stream');
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  const next = async () => JSON.parse((await reader.read()).value!.replace('data: ', ''));
+  expect(await next()).toEqual({
+    status: 'processing',
+    stages: [{ stage: 'transcribe', status: 'active', progress: null }],
+  });
+
+  await db
+    .update(processingJobs)
+    .set({ progress: 45 })
+    .where(eq(processingJobs.meetingId, meeting!.id));
+  const publisher = new Redis(redisUrl);
+  await publisher.publish(PROGRESS_CHANNEL, meeting!.id);
+  expect(await next()).toMatchObject({ stages: [{ progress: 45 }] });
+  publisher.disconnect();
+
+  const audio = (cookie: string) =>
+    app.inject({ url: `/meetings/${meeting!.id}/audio`, headers: { cookie } });
+  expect((await audio(me.cookie)).statusCode).toBe(404); // not processed yet
+  await db.insert(mediaFiles).values({
+    ...ids,
+    kind: 'audio',
+    storageKey: `${meeting!.id}/audio.webm`,
+    mime: 'audio/webm',
+    size: 1,
+  });
+  await db.$client.end();
+  expect((await audio(other.cookie)).statusCode).toBe(404);
+  expect((await audio(me.cookie)).json()).toMatchObject({ peaks: [] });
+
+  await server.close(); // must not wait for the open stream
+  expect((await reader.read()).done).toBe(true);
+}, 30_000);
 
 // Last: it stops Postgres.
 test('readyz is 200 with real dependencies and 503 when the database goes away', async () => {

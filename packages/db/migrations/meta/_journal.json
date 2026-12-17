@@ -43,6 +43,13 @@
       "when": 1797522843473,
       "tag": "0005_transcription-provider",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797537606382,
+      "tag": "0006_same_shocker",
+      "breakpoints": true
     }
   ]
 }
