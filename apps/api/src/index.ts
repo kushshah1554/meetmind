@@ -1,10 +1,11 @@
-import Fastify from 'fastify';
-import { MEETING_STATUSES } from '@meetmind/shared';
 import { loadEnv } from '@meetmind/shared/env';
+import { buildApp } from './app.js';
 
 const env = loadEnv();
-const app = Fastify({ logger: true });
+const app = await buildApp(env);
 
-app.get('/healthz', async () => ({ status: 'ok', meetingStatuses: MEETING_STATUSES.length }));
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => void app.close());
+}
 
 await app.listen({ host: '0.0.0.0', port: env.API_PORT });

@@ -1,0 +1,73 @@
+import { randomUUID } from 'node:crypto';
+import { S3Client } from '@aws-sdk/client-s3';
+import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
+import swagger from '@fastify/swagger';
+import swaggerUi from '@fastify/swagger-ui';
+import { createDb } from '@meetmind/db';
+import type { Env } from '@meetmind/shared/env';
+import Fastify, { type FastifyServerOptions } from 'fastify';
+import {
+  jsonSchemaTransform,
+  serializerCompiler,
+  validatorCompiler,
+} from 'fastify-type-provider-zod';
+import { Redis } from 'ioredis';
+import { errorHandler, PROBLEM_TYPE, problem } from './problem.js';
+import { healthRepository } from './repositories/health.js';
+import { healthRoutes } from './routes/health.js';
+
+export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] = true) {
+  const app = Fastify({
+    logger,
+    // Reuse the caller's request id only if it is short and harmless to log.
+    genReqId: (req) => {
+      const given = req.headers['x-request-id'];
+      return typeof given === 'string' && /^[\w-]{1,64}$/.test(given) ? given : randomUUID();
+    },
+  });
+
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+  app.setErrorHandler(errorHandler);
+  app.setNotFoundHandler((request, reply) =>
+    reply
+      .code(404)
+      .type(PROBLEM_TYPE)
+      .send(JSON.stringify(problem(request, 404))),
+  );
+  app.addHook('onRequest', async (request, reply) => {
+    reply.header('x-request-id', request.id);
+  });
+
+  const db = createDb(env.DATABASE_URL);
+  const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 1 });
+  const s3 = new S3Client({
+    endpoint: env.S3_ENDPOINT,
+    region: 'us-east-1',
+    forcePathStyle: true,
+    credentials: { accessKeyId: env.S3_ACCESS_KEY_ID, secretAccessKey: env.S3_SECRET_ACCESS_KEY },
+  });
+  // Without these listeners a dropped connection is an unhandled 'error' event.
+  db.$client.on('error', (err) => app.log.warn({ err }, 'database connection error'));
+  redis.on('error', (err) => app.log.warn({ err }, 'redis connection error'));
+  app.addHook('onClose', async () => {
+    redis.disconnect();
+    s3.destroy();
+    await db.$client.end();
+  });
+
+  await app.register(helmet);
+  await app.register(cors, { origin: env.WEB_ORIGIN, credentials: true });
+  await app.register(swagger, {
+    openapi: { info: { title: 'MeetMind API', version: '0.1.0' } },
+    transform: jsonSchemaTransform,
+  });
+  await app.register(swaggerUi, { routePrefix: '/docs', staticCSP: true });
+
+  await app.register(healthRoutes, {
+    repo: healthRepository({ db, redis, s3, bucket: env.S3_BUCKET }),
+  });
+
+  return app;
+}
