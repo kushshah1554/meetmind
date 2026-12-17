@@ -1,0 +1,33 @@
+import type { FlowJob, JobsOptions } from 'bullmq';
+
+/** Processing stages in the order they run; each has its own queue of the same name. */
+export const STAGES = ['media', 'transcribe', 'analyze', 'embed'] as const;
+export type Stage = (typeof STAGES)[number];
+export type StageData = { meetingId: string; workspaceId: string };
+
+const JOB_OPTIONS: JobsOptions = {
+  attempts: 3,
+  backoff: { type: 'exponential', delay: 5_000 },
+  removeOnComplete: { age: 7 * 24 * 3600, count: 1000 },
+  // Failed jobs stay in each queue's failed list so they can be inspected and retried.
+  removeOnFail: { count: 5000 },
+};
+
+/**
+ * One meeting as a BullMQ flow. Children run before their parent, so the first stage is
+ * the deepest child. Job ids are fixed, so adding the same meeting twice does nothing.
+ * If a stage fails for good, later ones wait; retrying it (Bull Board) resumes the flow.
+ */
+export function meetingFlow(data: StageData, overrides: JobsOptions = {}): FlowJob {
+  const job = (stage: Stage) => ({
+    name: stage,
+    queueName: stage,
+    data,
+    opts: { ...JOB_OPTIONS, ...overrides, jobId: `${data.meetingId}-${stage}` },
+  });
+  const [first, ...rest] = STAGES;
+  return rest.reduce<FlowJob>(
+    (child, stage) => ({ ...job(stage), children: [child] }) as FlowJob,
+    job(first),
+  );
+}

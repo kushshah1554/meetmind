@@ -1,0 +1,136 @@
+import { and, createDb, eq, meetings, processingJobs, workspaces } from '@meetmind/db';
+import { meetingFlow, STAGES, type Stage } from '@meetmind/shared/queue';
+import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import { FlowProducer, Queue } from 'bullmq';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { GenericContainer, type StartedTestContainer } from 'testcontainers';
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
+import { type Handler, startWorkers } from './processing.js';
+
+const containers: StartedTestContainer[] = [];
+let db: ReturnType<typeof createDb>;
+let flows: FlowProducer;
+let running: ReturnType<typeof startWorkers>;
+let workspaceId: string;
+let connection: { url: string; maxRetriesPerRequest: null };
+
+const ran: Stage[] = [];
+let broken: Stage | undefined;
+let hung: Stage | undefined;
+
+beforeAll(async () => {
+  const [pg, redis] = await Promise.all([
+    new PostgreSqlContainer('pgvector/pgvector:1.0.0-pg18').start(),
+    new GenericContainer('redis:8-alpine').withExposedPorts(6379).start(),
+  ]);
+  containers.push(pg, redis);
+  db = createDb(pg.getConnectionUri());
+  await migrate(db, {
+    migrationsFolder: new URL('../../../packages/db/migrations', import.meta.url).pathname,
+  });
+  const [workspace] = await db.insert(workspaces).values({ name: 'Test' }).returning();
+  workspaceId = workspace!.id;
+
+  connection = {
+    url: `redis://${redis.getHost()}:${redis.getMappedPort(6379)}`,
+    maxRetriesPerRequest: null,
+  };
+  flows = new FlowProducer({ connection });
+  const handler =
+    (stage: Stage): Handler =>
+    async () => {
+      ran.push(stage);
+      if (broken === stage) throw new Error(`${stage} broke`);
+      if (hung === stage) await new Promise(() => {});
+    };
+  running = startWorkers({
+    connection,
+    db,
+    handlers: Object.fromEntries(STAGES.map((s) => [s, handler(s)])) as Record<Stage, Handler>,
+    timeouts: { media: 1000 },
+  });
+}, 180_000);
+
+afterAll(async () => {
+  await running?.close();
+  await flows?.close();
+  await db?.$client.end();
+  await Promise.all(containers.map((c) => c.stop().catch(() => {})));
+});
+
+/** Runs a new meeting through the queues until it is ready or failed. */
+async function run() {
+  ran.length = 0;
+  const [meeting] = await db.insert(meetings).values({ workspaceId, title: 't' }).returning();
+  const meetingId = meeting!.id;
+  await db
+    .insert(processingJobs)
+    .values(STAGES.map((stage) => ({ workspaceId, meetingId, stage, status: 'waiting' })));
+  const flow = meetingFlow({ meetingId, workspaceId }, { backoff: { type: 'fixed', delay: 200 } });
+  await flows.add(flow);
+  await flows.add(flow); // a repeated call must not run anything twice
+
+  const status = await vi.waitFor(
+    async () => {
+      const [m] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
+      expect(['ready', 'failed']).toContain(m!.status);
+      return m!.status;
+    },
+    { timeout: 20_000, interval: 100 },
+  );
+  await new Promise((done) => setTimeout(done, 500)); // anything still moving would show up
+  const rows = await db
+    .select()
+    .from(processingJobs)
+    .where(eq(processingJobs.meetingId, meetingId));
+  const stages = STAGES.map((s) => {
+    const row = rows.find((r) => r.stage === s)!;
+    return [row.status, row.attempts, row.error];
+  });
+  return { status, stages };
+}
+
+test('a meeting flows through every stage in order', async () => {
+  expect(await run()).toEqual({ status: 'ready', stages: Array(4).fill(['completed', 1, null]) });
+  expect(ran).toEqual(STAGES);
+}, 30_000);
+
+test('a failing stage is tried three times, then the meeting fails', async () => {
+  broken = 'transcribe';
+  expect(await run()).toEqual({
+    status: 'failed',
+    stages: [
+      ['completed', 1, null],
+      ['failed', 3, 'transcribe broke'],
+      ['waiting', 0, null],
+      ['waiting', 0, null],
+    ],
+  });
+  expect(ran).toEqual(['media', 'transcribe', 'transcribe', 'transcribe']);
+  broken = undefined;
+
+  // What "Retry" in Bull Board does: the flow picks up where it stopped.
+  const [failed] = await db
+    .select()
+    .from(processingJobs)
+    .where(and(eq(processingJobs.stage, 'transcribe'), eq(processingJobs.status, 'failed')));
+  const queue = new Queue('transcribe', { connection });
+  await (await queue.getJob(`${failed!.meetingId}-transcribe`))!.retry();
+  await queue.close();
+  await vi.waitFor(
+    async () => {
+      const [m] = await db.select().from(meetings).where(eq(meetings.id, failed!.meetingId));
+      expect(m!.status).toBe('ready');
+    },
+    { timeout: 20_000, interval: 100 },
+  );
+  expect(ran.slice(-3)).toEqual(['transcribe', 'analyze', 'embed']);
+}, 30_000);
+
+test('a stage that hangs is timed out', async () => {
+  hung = 'media';
+  const { status, stages } = await run();
+  expect(status).toBe('failed');
+  expect(stages[0]).toEqual(['failed', 3, 'media timed out']);
+  hung = undefined;
+}, 30_000);

@@ -34,6 +34,8 @@ pnpm dev
 
 Open http://localhost:3000 and sign up. API docs are at http://localhost:4000/docs, and outgoing test mail at http://localhost:8025.
 
+The job queues are at http://localhost:3000/admin/queues. To get in, sign up, copy your user id from http://localhost:3000/api/me into `ADMIN_USER_IDS` in `.env`, and restart `pnpm dev`.
+
 GitHub login is optional: create an OAuth app with the redirect URI `http://localhost:3000/api/auth/callback/github` and put its ID and secret in `.env`.
 
 ## Commands

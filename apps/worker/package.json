@@ -8,12 +8,20 @@
     "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
     "start": "node --env-file-if-exists=../../.env dist/index.js",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "devDependencies": {
-    "@meetmind/config": "workspace:*"
+    "@meetmind/config": "workspace:*",
+    "@testcontainers/postgresql": "^12.2.3",
+    "testcontainers": "^12.2.3",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
-    "@meetmind/shared": "workspace:*"
+    "@meetmind/db": "workspace:*",
+    "@meetmind/shared": "workspace:*",
+    "bullmq": "6.7.15",
+    "drizzle-orm": "0.45.4",
+    "ioredis": "^6.2.0"
   }
 }

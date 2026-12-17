@@ -16,6 +16,11 @@ const envSchema = z.object({
   GITHUB_CLIENT_SECRET: z.string().optional(),
   // Proxies (the web server, Caddy) whose X-Forwarded-For is believed when rate limiting.
   TRUST_PROXY: z.string().default('loopback'),
+  // Comma-separated user ids (GET /api/me) allowed into /admin/queues. Empty means nobody.
+  ADMIN_USER_IDS: z
+    .string()
+    .default('')
+    .transform((ids) => ids.split(',').flatMap((id) => id.trim() || [])),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
 });
 

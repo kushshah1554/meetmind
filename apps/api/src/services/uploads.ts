@@ -11,6 +11,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { MULTIPART_THRESHOLD_BYTES, PART_SIZE_BYTES, uploadTypeFor } from '@meetmind/shared';
+import { meetingFlow, type StageData } from '@meetmind/shared/queue';
 import { httpError } from '../problem.js';
 import type { MeetingRepository } from '../repositories/meetings.js';
 
@@ -28,7 +29,18 @@ const partLength = (size: number, number: number) =>
   Math.min(PART_SIZE_BYTES, size - (number - 1) * PART_SIZE_BYTES);
 const named = (error: unknown, name: string) => (error as { name?: string }).name === name;
 
-export function uploadService(meetings: MeetingRepository, s3: S3Client, bucket: string) {
+export function uploadService(
+  meetings: MeetingRepository,
+  s3: S3Client,
+  bucket: string,
+  enqueue: (flow: ReturnType<typeof meetingFlow>) => Promise<unknown>,
+) {
+  // Before the status changes: if Redis is down, the client can simply call complete again.
+  const queueProcessing = async (data: StageData) => {
+    await meetings.addStages(data);
+    await enqueue(meetingFlow(data));
+  };
+
   const openMultipart = async (file: Pick<File, 'storageKey' | 'mime'>) => {
     const { UploadId } = await s3.send(
       new CreateMultipartUploadCommand({
@@ -155,7 +167,7 @@ export function uploadService(meetings: MeetingRepository, s3: S3Client, bucket:
         await meetings.finishUpload(meetingId, 'failed');
         throw httpError(422, 'The uploaded file does not match what was announced');
       }
-      // Day 9 adds the BullMQ job here; until then 'queued' meetings wait.
+      await queueProcessing({ meetingId, workspaceId });
       await meetings.finishUpload(meetingId, 'queued');
     },
   };

@@ -11,6 +11,10 @@
     "./env": {
       "types": "./dist/env.d.ts",
       "default": "./dist/env.js"
+    },
+    "./queue": {
+      "types": "./dist/queue.d.ts",
+      "default": "./dist/queue.js"
     }
   },
   "scripts": {
@@ -23,6 +27,8 @@
     "@meetmind/config": "workspace:*"
   },
   "dependencies": {
+    "bullmq": "6.7.15",
+    "ioredis": "^6.2.0",
     "zod": "^4.6.7"
   }
 }

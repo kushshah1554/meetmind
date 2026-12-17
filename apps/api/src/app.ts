@@ -7,6 +7,8 @@ import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import { createDb } from '@meetmind/db';
 import type { Env } from '@meetmind/shared/env';
+import { STAGES } from '@meetmind/shared/queue';
+import { FlowProducer, Queue } from 'bullmq';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import {
   jsonSchemaTransform,
@@ -19,6 +21,7 @@ import { errorHandler, PROBLEM_TYPE, problem } from './problem.js';
 import { healthRepository } from './repositories/health.js';
 import { meetingRepository } from './repositories/meetings.js';
 import { workspaceRepository } from './repositories/workspaces.js';
+import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
 import { healthRoutes } from './routes/health.js';
 import { meRoutes } from './routes/me.js';
@@ -62,7 +65,13 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
   // Without these listeners a dropped connection is an unhandled 'error' event.
   db.$client.on('error', (err) => app.log.warn({ err }, 'database connection error'));
   redis.on('error', (err) => app.log.warn({ err }, 'redis connection error'));
+  const flows = new FlowProducer({ connection: redis });
+  const queues = STAGES.map((stage) => new Queue(stage, { connection: redis }));
+  const queueError = (err: Error) => app.log.warn({ err }, 'queue error');
+  flows.on('error', queueError);
+  for (const queue of queues) queue.on('error', queueError);
   app.addHook('onClose', async () => {
+    await Promise.all([flows, ...queues].map((q) => q.close()));
     redis.disconnect();
     s3.destroy();
     await db.$client.end();
@@ -84,8 +93,15 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
   await app.register(authRoutes, { auth, baseUrl: env.WEB_ORIGIN });
   await app.register(meRoutes, { auth, workspaces });
   const meetings = meetingRepository(db);
-  const uploads = uploadService(meetings, s3, env.S3_BUCKET);
+  const uploads = uploadService(meetings, s3, env.S3_BUCKET, (flow) => flows.add(flow));
   await app.register(meetingRoutes, { auth, workspaces, meetings, uploads });
+
+  await app.register(adminRoutes, {
+    auth,
+    adminIds: env.ADMIN_USER_IDS,
+    webOrigin: env.WEB_ORIGIN,
+    queues,
+  });
 
   await app.register(healthRoutes, {
     repo: healthRepository({ db, redis, s3, bucket: env.S3_BUCKET }),

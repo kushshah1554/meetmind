@@ -1,5 +1,6 @@
-import { and, desc, eq, mediaFiles, meetings, type createDb } from '@meetmind/db';
+import { and, desc, eq, mediaFiles, meetings, processingJobs, type createDb } from '@meetmind/db';
 import type { MeetingStatus } from '@meetmind/shared';
+import { STAGES, type StageData } from '@meetmind/shared/queue';
 
 type NewUpload = {
   meetingId: string;
@@ -40,6 +41,13 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
 
   setUploadId: (fileId: string, uploadId: string) =>
     db.update(mediaFiles).set({ uploadId }).where(eq(mediaFiles.id, fileId)),
+
+  /** One 'waiting' row per stage, so progress is readable from Postgres straight away. */
+  addStages: ({ meetingId, workspaceId }: StageData) =>
+    db
+      .insert(processingJobs)
+      .values(STAGES.map((stage) => ({ meetingId, workspaceId, stage, status: 'waiting' })))
+      .onConflictDoNothing(),
 
   /** Moves a meeting on from 'uploading'; does nothing if something else already did. */
   finishUpload: (meetingId: string, status: MeetingStatus) =>

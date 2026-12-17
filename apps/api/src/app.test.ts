@@ -1,6 +1,7 @@
 import { CreateBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { createDb, eq, memberships, meetings } from '@meetmind/db';
+import { createDb, eq, memberships, meetings, processingJobs } from '@meetmind/db';
 import { loadEnv } from '@meetmind/shared/env';
+import { Queue } from 'bullmq';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
@@ -12,6 +13,8 @@ const containers: StartedTestContainer[] = [];
 let app: Awaited<ReturnType<typeof buildApp>>;
 let postgres: StartedTestContainer;
 let databaseUrl: string;
+let redisUrl: string;
+let env: ReturnType<typeof loadEnv>;
 
 beforeAll(async () => {
   const start = async (c: { start(): Promise<StartedTestContainer> }) => {
@@ -36,9 +39,11 @@ beforeAll(async () => {
   postgres = pg;
   databaseUrl = pg.getConnectionUri();
 
-  const env = loadEnv({
+  redisUrl = `redis://${redis.getHost()}:${redis.getMappedPort(6379)}`;
+
+  env = loadEnv({
     DATABASE_URL: pg.getConnectionUri(),
-    REDIS_URL: `redis://${redis.getHost()}:${redis.getMappedPort(6379)}`,
+    REDIS_URL: redisUrl,
     S3_ENDPOINT: `http://${s3.getHost()}:${s3.getMappedPort(8333)}`,
     S3_BUCKET: 'test',
     S3_ACCESS_KEY_ID: 'test',
@@ -291,6 +296,65 @@ test('large upload goes in parts and resumes with only the missing ones', async 
   expect((await finish(me.cookie, meetingId)).statusCode).toBe(204);
   expect(await statusOf(me.cookie, meetingId)).toBe('queued');
 }, 60_000);
+
+test('a completed upload is queued as one job per stage', async () => {
+  const me = await newUser('queue@example.com', '203.0.113.40');
+  const { meetingId, upload } = (await create(me.cookie, 'a.mp3', 5)).json();
+  await put(upload.url, Buffer.from('12345'), 'audio/mpeg');
+  expect((await finish(me.cookie, meetingId)).statusCode).toBe(204);
+
+  const db = createDb(databaseUrl);
+  const rows = await db
+    .select()
+    .from(processingJobs)
+    .where(eq(processingJobs.meetingId, meetingId));
+  await db.$client.end();
+  expect(rows.map((r) => [r.stage, r.status]).sort()).toEqual([
+    ['analyze', 'waiting'],
+    ['embed', 'waiting'],
+    ['media', 'waiting'],
+    ['transcribe', 'waiting'],
+  ]);
+
+  const queue = new Queue('media', { connection: { url: redisUrl } });
+  const job = await queue.getJob(`${meetingId}-media`);
+  await queue.close();
+  expect(job?.data).toEqual({ meetingId, workspaceId: me.workspaceId });
+  expect(job?.opts.attempts).toBe(3);
+});
+
+test('Bull Board is for admins only', async () => {
+  const me = await newUser('admin@example.com', '203.0.113.41');
+  const get = (url: string, cookie = '') => app.inject({ url, headers: { cookie } });
+  for (const url of ['/admin/queues', '/admin/queues/api/queues']) {
+    expect((await get(url)).statusCode).toBe(401);
+    expect((await get(url, me.cookie)).statusCode).toBe(403);
+  }
+
+  const { id } = (await get('/me', me.cookie)).json().user;
+  const admin = await buildApp({ ...env, ADMIN_USER_IDS: [id] }, false);
+  const page = await admin.inject({ url: '/admin/queues', headers: { cookie: me.cookie } });
+  expect(page.statusCode).toBe(200);
+  const api = await admin.inject({
+    url: '/admin/queues/api/queues',
+    headers: { cookie: me.cookie },
+  });
+  expect(
+    api
+      .json()
+      .queues.map((q: { name: string }) => q.name)
+      .sort(),
+  ).toEqual(['analyze', 'embed', 'media', 'transcribe']);
+  const pause = (origin: string) =>
+    admin.inject({
+      method: 'PUT',
+      url: '/admin/queues/api/queues/media/pause',
+      headers: { cookie: me.cookie, origin },
+    });
+  expect((await pause('http://evil.test')).statusCode).toBe(403);
+  expect((await pause('http://web.test')).statusCode).toBe(200);
+  await admin.close();
+});
 
 // Last: it stops Postgres.
 test('readyz is 200 with real dependencies and 503 when the database goes away', async () => {
