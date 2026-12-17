@@ -30,8 +30,15 @@ export type Recorder = (call: CallRecord) => Promise<string | null>;
 const ATTEMPTS = 3;
 const MAX_WAIT_MS = 60_000;
 
-/** A rough count, for providers that report none and to catch prompts that will not fit. */
-export const estimateTokens = (text: string) => Math.ceil(text.length / 4);
+/**
+ * A rough count, for providers that report none and to keep prompts small enough to fit.
+ * Other scripts (Nepali, Hindi) take far more tokens per character than English does.
+ */
+export function estimateTokens(text: string) {
+  // eslint-disable-next-line no-control-regex
+  const other = text.match(/[^\x00-\x7f]/g)?.length ?? 0;
+  return Math.ceil((text.length - other) / 4 + other);
+}
 
 /** The answer was not JSON of the asked shape. */
 export class BadOutput extends Error {}
