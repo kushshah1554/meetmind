@@ -1,13 +1,15 @@
-import { memberships, workspaces, type createDb } from '@meetmind/db';
+import { asc, eq, memberships, workspaces, type createDb } from '@meetmind/db';
 
 type User = { id: string; name: string };
 
 export const workspaceRepository = (db: ReturnType<typeof createDb>) => {
-  const find = (userId: string) =>
-    db.query.memberships.findFirst({
-      where: (m, { eq }) => eq(m.userId, userId),
-      orderBy: (m, { asc }) => asc(m.createdAt),
-    });
+  const listFor = (userId: string) =>
+    db
+      .select({ id: workspaces.id, name: workspaces.name, role: memberships.role })
+      .from(memberships)
+      .innerJoin(workspaces, eq(workspaces.id, memberships.workspaceId))
+      .where(eq(memberships.userId, userId))
+      .orderBy(asc(memberships.createdAt));
 
   // The personal workspace reuses the user's id, so running this twice cannot create two.
   const ensurePersonal = async (user: User) => {
@@ -25,17 +27,17 @@ export const workspaceRepository = (db: ReturnType<typeof createDb>) => {
 
   return {
     ensurePersonal,
-    /** The user's oldest membership; repairs a user whose signup hook never ran. */
-    async membershipFor(user: User) {
-      let membership = await find(user.id);
-      if (!membership) {
+    /**
+     * The user's workspaces and the one to act in: `preferred` if they belong to it, else the
+     * oldest. Also repairs a user whose signup hook never ran.
+     */
+    async membershipsFor(user: User, preferred?: string) {
+      let all = await listFor(user.id);
+      if (!all.length) {
         await ensurePersonal(user);
-        membership = (await find(user.id))!;
+        all = await listFor(user.id);
       }
-      const workspace = await db.query.workspaces.findFirst({
-        where: (w, { eq }) => eq(w.id, membership.workspaceId),
-      });
-      return { id: membership.workspaceId, name: workspace!.name, role: membership.role };
+      return { current: all.find((w) => w.id === preferred) ?? all[0]!, all };
     },
   };
 };

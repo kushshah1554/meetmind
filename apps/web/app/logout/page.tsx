@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
+import { Button } from '@/components/ui/button';
 import { authClient } from '../../components/auth-client';
 
 // A button, not sign-out on page load: a link from another site must not log you out.
@@ -15,13 +16,13 @@ export default function LogoutPage() {
   }
 
   return (
-    <main>
-      <h1>Log out of MeetMind?</h1>
-      <button type="button" onClick={() => void logOut()}>
-        Log out
-      </button>
+    <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center gap-4 p-6">
+      <h1 className="text-2xl font-semibold">Log out of MeetMind?</h1>
+      <Button onClick={() => void logOut()}>Log out</Button>
       <p role="alert">{error}</p>
-      <Link href="/">Cancel</Link>
+      <Link href="/" className="text-sm underline">
+        Cancel
+      </Link>
     </main>
   );
 }

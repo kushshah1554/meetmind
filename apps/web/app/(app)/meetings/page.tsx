@@ -1,0 +1,41 @@
+'use client';
+
+import { meetingListSchema } from '@meetmind/shared';
+import { useQuery } from '@tanstack/react-query';
+import { EmptyState } from '@/components/empty-state';
+import { Button } from '@/components/ui/button';
+import { apiGet } from '@/lib/api';
+
+export default function MeetingsPage() {
+  const { data, isPending, isError, refetch } = useQuery({
+    queryKey: ['meetings'],
+    queryFn: () => apiGet('/meetings', meetingListSchema),
+  });
+
+  return (
+    <>
+      <h1 className="mb-4 text-2xl font-semibold">Meetings</h1>
+      {isPending ? (
+        <p role="status">Loading meetings…</p>
+      ) : isError ? (
+        <div role="alert" className="space-y-2">
+          <p>Could not load your meetings.</p>
+          <Button variant="outline" onClick={() => void refetch()}>
+            Try again
+          </Button>
+        </div>
+      ) : data.items.length === 0 ? (
+        <EmptyState title="No meetings yet">Uploading a recording arrives next.</EmptyState>
+      ) : (
+        <ul className="divide-y rounded-lg border">
+          {data.items.map((meeting) => (
+            <li key={meeting.id} className="flex justify-between gap-4 px-4 py-3">
+              <span>{meeting.title}</span>
+              <span className="text-sm text-muted-foreground">{meeting.status}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}

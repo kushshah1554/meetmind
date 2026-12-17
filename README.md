@@ -1,0 +1,72 @@
+# MeetMind
+
+Turns meeting recordings into searchable transcripts, summaries, decisions and action items, with every claim linked back to the moment in the audio. Open source, self-hostable, free to run.
+
+![Architecture](docs/architecture.svg)
+
+The diagram shows the target design; see the status below for what exists today.
+
+## Status: v0.1.0 (foundation)
+
+Working now:
+
+- Sign up and log in (email and password, or GitHub), with a personal workspace per user
+- Workspace-scoped API with OpenAPI docs and health checks
+- App shell with an empty Meetings page
+- Database schema and migrations
+- Local infrastructure in Docker
+
+Next: uploads and transcription, then summaries and action items, then search and Q&A. See the [product requirements](docs/PRD.md).
+
+## Quickstart
+
+You need Node 22+, pnpm, Docker and [uv](https://docs.astral.sh/uv/). The first run downloads about 3 GB of AI models.
+
+```bash
+git clone https://github.com/kushshah1554/meetmind.git
+cd meetmind
+cp .env.example .env    # then set BETTER_AUTH_SECRET: openssl rand -base64 48
+pnpm install
+pnpm infra:init         # starts the services, creates the bucket, pulls the models
+pnpm db:migrate
+pnpm dev
+```
+
+Open http://localhost:3000 and sign up. API docs are at http://localhost:4000/docs, and outgoing test mail at http://localhost:8025.
+
+GitHub login is optional: create an OAuth app with the redirect URI `http://localhost:3000/api/auth/callback/github` and put its ID and secret in `.env`.
+
+## Commands
+
+| Command                    | What it does                                    |
+| -------------------------- | ----------------------------------------------- |
+| `docker compose up -d`     | Start Postgres, Redis, storage, Ollama, Mailpit |
+| `pnpm dev`                 | Run web, API, worker and transcriber            |
+| `pnpm test`                | All tests (needs Docker running)                |
+| `pnpm lint` / `typecheck`  | Static checks                                   |
+| `pnpm build`               | Production build                                |
+| `pnpm db:generate`         | Write a migration after a schema change         |
+| `pnpm db:migrate` / `seed` | Apply migrations / add demo data                |
+
+## Layout
+
+| Path                   | Contents                                    |
+| ---------------------- | ------------------------------------------- |
+| `apps/web`             | Next.js frontend                            |
+| `apps/api`             | Fastify API: routes, services, repositories |
+| `apps/worker`          | Background jobs (from week 2)               |
+| `services/transcriber` | Python transcription service                |
+| `packages/db`          | Drizzle schema, migrations, client          |
+| `packages/shared`      | Zod schemas and environment validation      |
+| `packages/config`      | Shared ESLint and TypeScript settings       |
+
+## Decisions
+
+- [001: BetterAuth for authentication](docs/adr/001-better-auth.md)
+- [002: Fastify for the API](docs/adr/002-fastify.md)
+- [003: pgvector for vector search](docs/adr/003-pgvector.md)
+- [004: One monorepo](docs/adr/004-monorepo.md)
+
+## License
+
+[MIT](LICENSE)

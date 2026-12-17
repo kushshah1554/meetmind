@@ -1,3 +1,4 @@
+import { WORKSPACE_COOKIE } from '@meetmind/shared';
 import { fromNodeHeaders } from 'better-auth/node';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Auth } from './auth.js';
@@ -9,7 +10,8 @@ declare module 'fastify' {
     // Set by requireAuth; only read these on routes that use it.
     user: { id: string; name: string; email: string };
     workspaceId: string;
-    workspace: Awaited<ReturnType<WorkspaceRepository['membershipFor']>>;
+    workspace: Awaited<ReturnType<WorkspaceRepository['membershipsFor']>>['current'];
+    workspaces: Awaited<ReturnType<WorkspaceRepository['membershipsFor']>>['all'];
   }
 }
 
@@ -24,6 +26,11 @@ export const requireAuth =
         .send(JSON.stringify(problem(request, 401, 'Sign in to continue')));
     }
     request.user = session.user;
-    request.workspace = await workspaces.membershipFor(session.user);
+    const preferred = new RegExp(`(?:^|;\\s*)${WORKSPACE_COOKIE}=([^;]*)`).exec(
+      request.headers.cookie ?? '',
+    )?.[1];
+    const { current, all } = await workspaces.membershipsFor(session.user, preferred);
+    request.workspace = current;
+    request.workspaces = all;
     request.workspaceId = request.workspace.id;
   };

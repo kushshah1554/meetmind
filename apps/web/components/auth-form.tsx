@@ -2,6 +2,9 @@
 
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { authClient } from './auth-client';
 
 export function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
@@ -34,54 +37,51 @@ export function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
   }
 
   return (
-    <main>
-      <h1>{signup ? 'Create your account' : 'Log in to MeetMind'}</h1>
-      <form onSubmit={submit}>
+    <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center gap-4 p-6">
+      <h1 className="text-2xl font-semibold">
+        {signup ? 'Create your account' : 'Log in to MeetMind'}
+      </h1>
+      <form onSubmit={submit} className="space-y-3">
         {signup && (
-          <p>
-            <label>
-              Name <input name="name" autoComplete="name" required />
-            </label>
-          </p>
+          <div className="space-y-1">
+            <Label htmlFor="name">Name</Label>
+            <Input id="name" name="name" autoComplete="name" required />
+          </div>
         )}
-        <p>
-          <label>
-            Email <input name="email" type="email" autoComplete="email" required />
-          </label>
-        </p>
-        <p>
-          <label>
-            Password{' '}
-            <input
-              name="password"
-              type="password"
-              autoComplete={signup ? 'new-password' : 'current-password'}
-              minLength={signup ? 8 : undefined}
-              required
-            />
-          </label>
-        </p>
-        <button disabled={busy}>{signup ? 'Sign up' : 'Log in'}</button>
+        <div className="space-y-1">
+          <Label htmlFor="email">Email</Label>
+          <Input id="email" name="email" type="email" autoComplete="email" required />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="password">Password</Label>
+          <Input
+            id="password"
+            name="password"
+            type="password"
+            autoComplete={signup ? 'new-password' : 'current-password'}
+            minLength={signup ? 8 : undefined}
+            required
+          />
+        </div>
+        <Button type="submit" className="w-full" disabled={busy}>
+          {signup ? 'Sign up' : 'Log in'}
+        </Button>
       </form>
-      <p>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() =>
-            void run(() => authClient.signIn.social({ provider: 'github', callbackURL: '/' }))
-          }
-        >
-          Continue with GitHub
-        </button>
+      <Button
+        variant="outline"
+        disabled={busy}
+        onClick={() =>
+          void run(() => authClient.signIn.social({ provider: 'github', callbackURL: '/' }))
+        }
+      >
+        Continue with GitHub
+      </Button>
+      <p role="alert" className="text-sm text-destructive">
+        {error}
       </p>
-      <p role="alert">{error}</p>
-      <p>
-        {signup ? (
-          <Link href="/login">Already have an account? Log in</Link>
-        ) : (
-          <Link href="/signup">No account? Sign up</Link>
-        )}
-      </p>
+      <Link href={signup ? '/login' : '/signup'} className="text-sm underline">
+        {signup ? 'Already have an account? Log in' : 'No account? Sign up'}
+      </Link>
     </main>
   );
 }

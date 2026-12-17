@@ -1,5 +1,5 @@
 import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
-import { createDb } from '@meetmind/db';
+import { createDb, meetings } from '@meetmind/db';
 import { loadEnv } from '@meetmind/shared/env';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -11,6 +11,7 @@ import { buildApp } from './app.js';
 const containers: StartedTestContainer[] = [];
 let app: Awaited<ReturnType<typeof buildApp>>;
 let postgres: StartedTestContainer;
+let databaseUrl: string;
 
 beforeAll(async () => {
   const start = async (c: { start(): Promise<StartedTestContainer> }) => {
@@ -33,6 +34,7 @@ beforeAll(async () => {
     ),
   ]);
   postgres = pg;
+  databaseUrl = pg.getConnectionUri();
 
   const env = loadEnv({
     DATABASE_URL: pg.getConnectionUri(),
@@ -158,6 +160,33 @@ test('repeated auth attempts from one address are rate limited', async () => {
     );
   }
   expect(guesses).toEqual([...Array(10).fill(401), 429]);
+});
+
+test('meetings are visible only inside their own workspace', async () => {
+  const signUp = async (email: string, ip: string) => {
+    const res = await post(
+      '/api/auth/sign-up/email',
+      { ...account, email },
+      { 'x-forwarded-for': ip },
+    );
+    const cookie = String(res.headers['set-cookie']).split(';')[0]!;
+    const me = (await app.inject({ url: '/me', headers: { cookie } })).json();
+    return { cookie, workspaceId: me.workspace.id as string };
+  };
+  const owner = await signUp('owner@example.com', '203.0.113.20');
+  const other = await signUp('other@example.com', '203.0.113.21');
+
+  const db = createDb(databaseUrl);
+  await db.insert(meetings).values({ workspaceId: owner.workspaceId, title: 'Roadmap sync' });
+  await db.$client.end();
+
+  const list = async (cookie: string) =>
+    (await app.inject({ url: '/meetings', headers: { cookie } })).json().items;
+  expect((await app.inject('/meetings')).statusCode).toBe(401);
+  expect(await list(owner.cookie)).toMatchObject([{ title: 'Roadmap sync', status: 'uploading' }]);
+  expect(await list(other.cookie)).toEqual([]);
+  // naming someone else's workspace in the cookie changes nothing
+  expect(await list(`${other.cookie}; workspace_id=${owner.workspaceId}`)).toEqual([]);
 });
 
 // Last: it stops Postgres.

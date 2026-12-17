@@ -17,10 +17,12 @@ import { Redis } from 'ioredis';
 import { createAuth } from './auth.js';
 import { errorHandler, PROBLEM_TYPE, problem } from './problem.js';
 import { healthRepository } from './repositories/health.js';
+import { meetingRepository } from './repositories/meetings.js';
 import { workspaceRepository } from './repositories/workspaces.js';
 import { authRoutes } from './routes/auth.js';
 import { healthRoutes } from './routes/health.js';
 import { meRoutes } from './routes/me.js';
+import { meetingRoutes } from './routes/meetings.js';
 
 export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] = true) {
   const app = Fastify({
@@ -78,6 +80,7 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
   const auth = createAuth(env, db, workspaces);
   await app.register(authRoutes, { auth, baseUrl: env.WEB_ORIGIN });
   await app.register(meRoutes, { auth, workspaces });
+  await app.register(meetingRoutes, { auth, workspaces, meetings: meetingRepository(db) });
 
   await app.register(healthRoutes, {
     repo: healthRepository({ db, redis, s3, bucket: env.S3_BUCKET }),
