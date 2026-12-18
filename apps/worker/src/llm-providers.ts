@@ -235,3 +235,20 @@ export function geminiAdapter(
     },
   };
 }
+
+export type Embedder = (texts: string[], signal: AbortSignal) => Promise<number[][]>;
+
+/** Vectors from Ollama's embedding model, one per text. */
+export function ollamaEmbedder(url: string, model = 'nomic-embed-text'): Embedder {
+  return async (texts, signal) => {
+    const response = await post(
+      'ollama',
+      `${url.replace(/\/$/, '')}/api/embed`,
+      {},
+      { model, input: texts },
+      AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+    );
+    const { embeddings } = (await response.json()) as { embeddings: number[][] };
+    return embeddings;
+  };
+}

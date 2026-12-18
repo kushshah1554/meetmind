@@ -26,7 +26,7 @@ const MINUTE = 60_000;
 const TIMEOUT_MS: Record<Stage, number> = {
   media: 30 * MINUTE,
   transcribe: 180 * MINUTE, // 4 hours of audio takes about 1 on a CPU with `base`
-  analyze: 15 * MINUTE,
+  analyze: 90 * MINUTE, // a local model needs a few minutes per chunk, twice
   embed: 15 * MINUTE,
 };
 

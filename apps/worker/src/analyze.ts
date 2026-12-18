@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs';
 import {
   and,
   asc,
+  actionItems,
   createDb,
   eq,
+  meetings,
   processingJobs,
   speakers,
   summaries,
@@ -13,32 +15,18 @@ import {
 import { UnrecoverableError } from 'bullmq';
 import { z } from 'zod';
 import { type Chunk, chunkTranscript } from './chunking.js';
-import { LlmError } from './llm-providers.js';
+import { type Embedder, LlmError } from './llm-providers.js';
 import { BadOutput, type Llm } from './llm.js';
 import type { Handler } from './processing.js';
+import { ACTIONS, actionsSchema, ground, type Item, mergeItems } from './actions.js';
+import { clock, parseClock, timeIn } from './times.js';
 
 const MAP = 'summary-map.v1';
 const REDUCE = 'summary-reduce.v1';
 // Prompts are files, so a change shows up in review and gets a new version number.
 const load = (name: string) =>
   readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8');
-const prompts = { [MAP]: load(MAP), [REDUCE]: load(REDUCE) };
-
-const clock = (ms: number) => new Date(ms).toISOString().slice(11, 19);
-const parseClock = (text: string) => {
-  const [, h, m, s] = /^(\d{2,}):([0-5]\d):([0-5]\d)$/.exec(text) ?? [];
-  return h === undefined ? null : ((Number(h) * 60 + Number(m)) * 60 + Number(s)) * 1000;
-};
-
-/** A time the model wrote, kept only if it lies inside the given span of the meeting. */
-const timeIn = (from: number, to: number) =>
-  z.string().refine(
-    (text) => {
-      const ms = parseClock(text);
-      return ms !== null && ms >= from && ms <= to;
-    },
-    `must be HH:MM:SS between ${clock(from)} and ${clock(to)}`,
-  );
+const prompts = { [MAP]: load(MAP), [REDUCE]: load(REDUCE), [ACTIONS]: load(ACTIONS) };
 
 const SLACK_MS = 60_000;
 const mapSchema = (from: number, to: number) => {
@@ -75,13 +63,14 @@ function renderNotes(parts: { chunk: Chunk; notes: Notes }[]) {
 export function analyzeStage(deps: {
   db: ReturnType<typeof createDb>;
   llm: Pick<Llm, 'generateStructured'>;
+  embed?: Embedder;
   notify?: (meetingId: string) => void;
 }): Handler {
-  const { db, llm, notify } = deps;
+  const { db, llm, embed, notify } = deps;
 
   return async ({ meetingId, workspaceId }, signal, checkpoint) => {
     const meeting = { workspaceId, meetingId };
-    const [rows, named] = await Promise.all([
+    const [rows, named, [row]] = await Promise.all([
       db
         .select()
         .from(transcriptSegments)
@@ -93,7 +82,14 @@ export function analyzeStage(deps: {
         )
         .orderBy(asc(transcriptSegments.startMs)),
       db.select().from(speakers).where(eq(speakers.meetingId, meetingId)),
+      db.select().from(meetings).where(eq(meetings.id, meetingId)),
     ]);
+    // "Friday" in the recording means the Friday after this day.
+    const when = (row?.recordedAt ?? row?.createdAt ?? new Date()).toISOString().slice(0, 10);
+    const weekday = new Date(when).toLocaleDateString('en-US', {
+      weekday: 'long',
+      timeZone: 'UTC',
+    });
     const names = new Map(named.map((s) => [s.id, s.displayName ?? s.label]));
     const chunks = chunkTranscript(
       rows.map((s) => ({ ...s, speaker: s.speakerId ? (names.get(s.speakerId) ?? null) : null })),
@@ -126,7 +122,7 @@ export function analyzeStage(deps: {
     const progress = async (done: number) => {
       await db
         .update(processingJobs)
-        .set({ progress: Math.round((done / (chunks.length + 1)) * 100) })
+        .set({ progress: Math.round((done / (2 * chunks.length + 1)) * 100) })
         .where(and(eq(processingJobs.meetingId, meetingId), eq(processingJobs.stage, 'analyze')));
       notify?.(meetingId);
     };
@@ -134,6 +130,20 @@ export function analyzeStage(deps: {
     const unrecoverable = (error: unknown) => {
       const stays = error instanceof BadOutput || (error instanceof LlmError && !error.retryable);
       return stays ? new UnrecoverableError((error as Error).message) : error;
+    };
+
+    const extract = async (chunk: Chunk) => {
+      const from = chunk.lines[0]!.startMs;
+      const to = chunk.lines.at(-1)!.endMs;
+      const { data } = await llm.generateStructured('extract', {
+        ...meeting,
+        promptVersion: ACTIONS,
+        system: prompts[ACTIONS],
+        prompt: `Meeting date: ${weekday} ${when}\n\n<transcript>\n${chunk.text}\n</transcript>`,
+        schema: actionsSchema(from, to, when),
+        signal,
+      });
+      return data.items;
     };
 
     try {
@@ -180,6 +190,62 @@ export function analyzeStage(deps: {
         { callId, promptVersion: `${MAP}+${REDUCE}` },
       );
       await progress(chunks.length + 1);
+
+      // Action items, chunk by chunk, then one list without the overlap's repeats.
+      const found: Item[] = [];
+      for (const [i, chunk] of chunks.entries()) {
+        const key = `${ACTIONS}:${createHash('sha1')
+          .update(when + chunk.text)
+          .digest('hex')}`;
+        let items = checkpoint.done[key] as Awaited<ReturnType<typeof extract>> | undefined;
+        if (!items) {
+          items = await extract(chunk);
+          await checkpoint.save(key, items);
+        }
+        const { items: grounded, dropped } = ground(
+          items,
+          chunk.lines,
+          named.flatMap((s) => [s.label, ...(s.displayName ? [s.displayName] : [])]),
+        );
+        if (dropped)
+          console.warn(`worker: ${meetingId} dropped ${dropped} ungrounded action items`);
+        found.push(...grounded);
+        await progress(chunks.length + 1 + i + 1);
+      }
+      const merged = await mergeItems(found, embed && ((texts) => embed(texts, signal))).catch(
+        (error) => {
+          // Only the fuzzy part needs the embedding model; same-words duplicates still go.
+          console.warn(`worker: ${meetingId} embeddings unavailable: ${error.message}`);
+          return mergeItems(found);
+        },
+      );
+      const bySpeaker = new Map(
+        named.flatMap((s) => [
+          [s.label.toLowerCase(), s.id] as const,
+          ...(s.displayName ? [[s.displayName.toLowerCase(), s.id] as const] : []),
+        ]),
+      );
+      signal.throwIfAborted();
+      await db.transaction(async (tx) => {
+        // shortcut: running it again replaces every item; match by quote once status is editable.
+        await tx.delete(actionItems).where(eq(actionItems.meetingId, meetingId));
+        if (!merged.length) return;
+        await tx.insert(actionItems).values(
+          merged.map((item) => {
+            const speakerId = item.owner ? bySpeaker.get(item.owner.toLowerCase()) : undefined;
+            return {
+              ...meeting,
+              task: item.task,
+              ownerSpeakerId: speakerId,
+              ownerName: speakerId ? null : item.owner,
+              dueDate: item.dueDate,
+              priority: item.priority,
+              sourceMs: item.timeMs,
+              evidenceQuote: item.quote,
+            };
+          }),
+        );
+      });
     } catch (error) {
       throw unrecoverable(error);
     }

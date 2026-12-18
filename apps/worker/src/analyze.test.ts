@@ -1,4 +1,6 @@
 import {
+  actionItems,
+  asc,
   createDb,
   eq,
   meetings,
@@ -67,16 +69,46 @@ async function meeting(lines = 480) {
 }
 
 /** Stands in for the model: it notes the first time it is shown, and sums up what it is told. */
+const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+
 function fakeLlm(options: { wrongTime?: boolean } = {}) {
+  const seen: string[] = []; // the lines that got an action item
   const calls: { task: string; promptVersion: string; prompt: string }[] = [];
   return {
     calls,
+    seen,
     llm: {
       async generateStructured(
         task: string,
         call: { promptVersion: string; prompt: string; schema: z.ZodType },
       ) {
         calls.push({ task, promptVersion: call.promptVersion, prompt: call.prompt });
+        if (call.promptVersion === 'action-items.v1') {
+          // Commitments on the first few lines and the last one: the overlap makes repeats.
+          const said = [
+            ...call.prompt.matchAll(/\[(\d\d:\d\d:\d\d)\] \S+: (Point (\d+) is about the budget)/g),
+          ];
+          const picks = [...said.slice(0, 8), said.at(-1)!];
+          const items = picks.map(([, time, quote, n]) => ({
+            task: `Do thing ${n}`,
+            owner: 'Priya',
+            dueDate: tomorrow,
+            priority: null,
+            time,
+            quote,
+          }));
+          if (calls.filter((c) => c.promptVersion === 'action-items.v1').length === 1) {
+            items.push(
+              { ...items[0]!, task: 'Hire ten people', quote: 'We will hire ten people' },
+              { ...items[0]!, task: 'Zed thing', owner: 'Zed' },
+              { ...items[0]!, task: 'Sam thing', owner: 'SPEAKER_01' },
+            );
+          }
+          seen.push(...picks.map((p) => p[3]!));
+          const parsed = call.schema.safeParse({ items });
+          if (!parsed.success) throw new BadOutput(parsed.error.message);
+          return { data: parsed.data, callId: null };
+        }
         const first = /\[(\d\d:\d\d:\d\d)\]/.exec(call.prompt)![1]!;
         const time = options.wrongTime ? '99:00:00' : first;
         const answer = call.promptVersion.startsWith('summary-map')
@@ -95,18 +127,25 @@ function fakeLlm(options: { wrongTime?: boolean } = {}) {
 }
 
 const run = (ids: { workspaceId: string; meetingId: string }, llm: never, done = {}) =>
-  analyzeStage({ db, llm })(ids, new AbortController().signal, {
+  analyzeStage({
+    db,
+    llm,
+    // The model is down: only duplicates with the same words can be found.
+    embed: async () => {
+      throw new Error('no embedding model');
+    },
+  })(ids, new AbortController().signal, {
     done,
     save: async (key, value) => void ((done as Record<string, unknown>)[key] = value),
   });
 
 test('notes on every chunk, one summary from them, with names and versions', async () => {
   const ids = await meeting();
-  const { llm, calls } = fakeLlm();
+  const { llm, calls, seen } = fakeLlm();
   const done = {};
   await run(ids, llm, done);
 
-  const maps = calls.filter((c) => c.task === 'extract');
+  const maps = calls.filter((c) => c.promptVersion === 'summary-map.v1');
   const reduces = calls.filter((c) => c.task === 'summary');
   expect(maps.length).toBeGreaterThan(1);
   expect(reduces).toHaveLength(1);
@@ -126,6 +165,29 @@ test('notes on every chunk, one summary from them, with names and versions', asy
     .where(eq(processingJobs.meetingId, ids.meetingId));
   expect(job!.progress).toBe(100);
 
+  // Action items: the made-up one is gone, repeats from the overlap are one, owners are mapped.
+  const items = await db.select().from(actionItems).where(eq(actionItems.meetingId, ids.meetingId));
+  expect(new Set(seen).size).toBeLessThan(seen.length); // the overlap did repeat some
+  expect(items.map((i) => i.task).filter((t) => t.startsWith('Do thing'))).toHaveLength(
+    new Set(seen).size,
+  );
+  expect(items.some((i) => i.task === 'Hire ten people')).toBe(false);
+  const [priya, sam] = await db
+    .select()
+    .from(speakers)
+    .where(eq(speakers.meetingId, ids.meetingId))
+    .orderBy(asc(speakers.label));
+  const byTask = (task: string) => items.find((i) => i.task === task)!;
+  expect(byTask('Do thing 0')).toMatchObject({
+    ownerSpeakerId: priya!.id,
+    ownerName: null,
+    dueDate: tomorrow,
+    sourceMs: 0,
+    evidenceQuote: 'Point 0 is about the budget',
+  });
+  expect(byTask('Sam thing').ownerSpeakerId).toBe(sam!.id);
+  expect(byTask('Zed thing')).toMatchObject({ ownerSpeakerId: null, ownerName: null });
+
   // Again: the finished chunks are not paid for twice, and there is still one summary.
   const again = fakeLlm();
   await run(ids, again.llm, done);
@@ -133,6 +195,9 @@ test('notes on every chunk, one summary from them, with names and versions', asy
   expect(
     await db.select().from(summaries).where(eq(summaries.meetingId, ids.meetingId)),
   ).toHaveLength(1);
+  expect(
+    await db.select().from(actionItems).where(eq(actionItems.meetingId, ids.meetingId)),
+  ).toHaveLength(items.length);
 });
 
 test('a time the transcript cannot contain fails the step with the reason', async () => {

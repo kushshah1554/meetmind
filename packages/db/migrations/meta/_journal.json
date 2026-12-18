@@ -64,6 +64,13 @@
       "when": 1797584029628,
       "tag": "0008_gifted_sumo",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797588088321,
+      "tag": "0009_hard_jack_flag",
+      "breakpoints": true
     }
   ]
 }

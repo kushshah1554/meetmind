@@ -7,6 +7,7 @@ import { Redis } from 'ioredis';
 import { analyzeStage } from './analyze.js';
 import { llmFromEnv } from './llm.js';
 import { mediaStage } from './media.js';
+import { ollamaEmbedder } from './llm-providers.js';
 import { type Handler, startWorkers } from './processing.js';
 import { groqProvider, localDiarizer, localProvider } from './providers.js';
 import { transcribeStage } from './transcribe.js';
@@ -53,7 +54,12 @@ const workers = startWorkers({
   handlers: {
     ...(Object.fromEntries(STAGES.map((s) => [s, dummy(s)])) as Record<Stage, Handler>),
     media: mediaStage({ db, s3, bucket: env.S3_BUCKET }),
-    analyze: analyzeStage({ db, llm: llmFromEnv(env, db), notify }),
+    analyze: analyzeStage({
+      db,
+      llm: llmFromEnv(env, db),
+      embed: ollamaEmbedder(env.OLLAMA_URL),
+      notify,
+    }),
     transcribe: transcribeStage({
       db,
       provider,

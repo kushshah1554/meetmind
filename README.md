@@ -18,8 +18,9 @@ Working now:
 - Transcripts from a local Whisper model or Groq, with optional speaker labels
 - A meeting page with an audio player, waveform and clickable transcript
 - A summary per meeting (TL;DR, topics linked to the audio, overview), written chunk by chunk and then combined
+- Action items with owner, deadline and the exact quote, each checked against the transcript
 
-Next: action items and decisions, then search and Q&A. See the [product requirements](docs/PRD.md).
+Next: decisions and open questions, then search and Q&A. See the [product requirements](docs/PRD.md).
 
 ## Quickstart
 

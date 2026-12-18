@@ -129,6 +129,42 @@ export default function MeetingPage() {
           </p>
         </section>
       )}
+      {data.actionItems.length > 0 && (
+        <section aria-label="Action items" className="mb-6 space-y-2">
+          <h2 className="font-semibold">Action items</h2>
+          <ul className="space-y-2 text-sm">
+            {data.actionItems.map((item) => {
+              const owner = item.ownerSpeakerId ? names.get(item.ownerSpeakerId) : item.ownerName;
+              return (
+                <li key={item.id} className="rounded-md border px-3 py-2">
+                  <p>
+                    <strong>{item.task}</strong>
+                    <span className="ml-2 text-muted-foreground">
+                      {[owner ?? 'No owner', item.dueDate && `due ${item.dueDate}`, item.priority]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </p>
+                  {item.quote && (
+                    <p className="text-muted-foreground">
+                      {item.timeMs !== null && (
+                        <button
+                          type="button"
+                          className="mr-2 hover:underline"
+                          onClick={() => seek(item.timeMs!)}
+                        >
+                          {clock(item.timeMs)}
+                        </button>
+                      )}
+                      “{item.quote}”
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       {data.speakers.length > 0 && (
         <section aria-label="Speakers" className="mb-6 space-y-2">
           {data.speakers.map((speaker) => (

@@ -272,7 +272,8 @@ export const actionItems = pgTable(
     id: id(),
     workspaceId: workspaceId(),
     meetingId: uuid().notNull(),
-    ownerSpeakerId: uuid(),
+    ownerSpeakerId: uuid(), // set when the owner is one of the meeting's speakers
+    ownerName: text(), // otherwise, a name that was said in the meeting
     task: text().notNull(),
     dueDate: date(),
     priority: text(),
