@@ -5,6 +5,7 @@ import {
   asc,
   actionItems,
   createDb,
+  decisions,
   eq,
   meetings,
   processingJobs,
@@ -19,6 +20,13 @@ import { type Embedder, LlmError } from './llm-providers.js';
 import { BadOutput, type Llm } from './llm.js';
 import type { Handler } from './processing.js';
 import { ACTIONS, actionsSchema, ground, type Item, mergeItems } from './actions.js';
+import {
+  DECISIONS,
+  decisionsSchema,
+  type Found,
+  groundDecisions,
+  mergeFound,
+} from './decisions.js';
 import { clock, parseClock, timeIn } from './times.js';
 
 const MAP = 'summary-map.v1';
@@ -26,7 +34,12 @@ const REDUCE = 'summary-reduce.v1';
 // Prompts are files, so a change shows up in review and gets a new version number.
 const load = (name: string) =>
   readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8');
-const prompts = { [MAP]: load(MAP), [REDUCE]: load(REDUCE), [ACTIONS]: load(ACTIONS) };
+const prompts = {
+  [MAP]: load(MAP),
+  [REDUCE]: load(REDUCE),
+  [ACTIONS]: load(ACTIONS),
+  [DECISIONS]: load(DECISIONS),
+};
 
 const SLACK_MS = 60_000;
 const mapSchema = (from: number, to: number) => {
@@ -122,7 +135,7 @@ export function analyzeStage(deps: {
     const progress = async (done: number) => {
       await db
         .update(processingJobs)
-        .set({ progress: Math.round((done / (2 * chunks.length + 1)) * 100) })
+        .set({ progress: Math.round((done / (3 * chunks.length + 1)) * 100) })
         .where(and(eq(processingJobs.meetingId, meetingId), eq(processingJobs.stage, 'analyze')));
       notify?.(meetingId);
     };
@@ -145,6 +158,19 @@ export function analyzeStage(deps: {
       });
       return data.items;
     };
+
+    const extractDecisions = async (chunk: Chunk) => {
+      const { data } = await llm.generateStructured('extract', {
+        ...meeting,
+        promptVersion: DECISIONS,
+        system: prompts[DECISIONS],
+        prompt: `<transcript>\n${chunk.text}\n</transcript>`,
+        schema: decisionsSchema(chunk.lines[0]!.startMs, chunk.lines.at(-1)!.endMs),
+        signal,
+      });
+      return data;
+    };
+    const speakerNames = named.flatMap((s) => [s.label, ...(s.displayName ? [s.displayName] : [])]);
 
     try {
       // Map: notes on each chunk, one at a time (a local model cannot do two at once).
@@ -202,23 +228,47 @@ export function analyzeStage(deps: {
           items = await extract(chunk);
           await checkpoint.save(key, items);
         }
-        const { items: grounded, dropped } = ground(
-          items,
-          chunk.lines,
-          named.flatMap((s) => [s.label, ...(s.displayName ? [s.displayName] : [])]),
-        );
-        if (dropped)
-          console.warn(`worker: ${meetingId} dropped ${dropped} ungrounded action items`);
-        found.push(...grounded);
+        found.push(...ground(items, chunk.lines, speakerNames));
         await progress(chunks.length + 1 + i + 1);
       }
-      const merged = await mergeItems(found, embed && ((texts) => embed(texts, signal))).catch(
-        (error) => {
-          // Only the fuzzy part needs the embedding model; same-words duplicates still go.
+
+      // Decisions and open questions, the same way.
+      const decided: Found[] = [];
+      for (const [i, chunk] of chunks.entries()) {
+        const key = `${DECISIONS}:${createHash('sha1').update(chunk.text).digest('hex')}`;
+        let out = checkpoint.done[key] as Awaited<ReturnType<typeof extractDecisions>> | undefined;
+        if (!out) {
+          out = await extractDecisions(chunk);
+          await checkpoint.save(key, out);
+        }
+        decided.push(...groundDecisions(out, chunk.lines, speakerNames));
+        await progress(2 * chunks.length + 1 + i + 1);
+      }
+
+      // Items the transcript does not back up are kept, flagged unverified and not shown,
+      // so the share the check removes can be counted later.
+      const [good, bad] = [found.filter((i) => i.verified), found.filter((i) => !i.verified)];
+      const [goodDecided, badDecided] = [
+        decided.filter((i) => i.verified),
+        decided.filter((i) => !i.verified),
+      ];
+      if (bad.length || badDecided.length)
+        console.warn(
+          `worker: ${meetingId} unverified: ${bad.length} of ${found.length} action items, ` +
+            `${badDecided.length} of ${decided.length} decisions and questions`,
+        );
+      const fuzzy = embed && ((texts: string[]) => embed(texts, signal));
+      // Only the fuzzy part needs the embedding model; same-words duplicates still go.
+      const orSameWords = <T>(merge: (embedder?: typeof fuzzy) => Promise<T>) =>
+        merge(fuzzy).catch((error) => {
           console.warn(`worker: ${meetingId} embeddings unavailable: ${error.message}`);
-          return mergeItems(found);
-        },
-      );
+          return merge();
+        });
+      const merged = [...(await orSameWords((e) => mergeItems(good, e))), ...bad];
+      const mergedDecided = [
+        ...(await orSameWords((e) => mergeFound(goodDecided, e))),
+        ...badDecided,
+      ];
       const bySpeaker = new Map(
         named.flatMap((s) => [
           [s.label.toLowerCase(), s.id] as const,
@@ -229,6 +279,19 @@ export function analyzeStage(deps: {
       await db.transaction(async (tx) => {
         // shortcut: running it again replaces every item; match by quote once status is editable.
         await tx.delete(actionItems).where(eq(actionItems.meetingId, meetingId));
+        await tx.delete(decisions).where(eq(decisions.meetingId, meetingId));
+        if (mergedDecided.length)
+          await tx.insert(decisions).values(
+            mergedDecided.map((d) => ({
+              ...meeting,
+              kind: d.kind,
+              text: d.text,
+              decidedBy: d.decidedBy,
+              sourceMs: d.timeMs,
+              evidenceQuote: d.quote,
+              verified: d.verified,
+            })),
+          );
         if (!merged.length) return;
         await tx.insert(actionItems).values(
           merged.map((item) => {
@@ -242,6 +305,7 @@ export function analyzeStage(deps: {
               priority: item.priority,
               sourceMs: item.timeMs,
               evidenceQuote: item.quote,
+              verified: item.verified,
             };
           }),
         );

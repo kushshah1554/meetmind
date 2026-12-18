@@ -19,8 +19,10 @@ Working now:
 - A meeting page with an audio player, waveform and clickable transcript
 - A summary per meeting (TL;DR, topics linked to the audio, overview), written chunk by chunk and then combined
 - Action items with owner, deadline and the exact quote, each checked against the transcript
+- Decisions (who agreed) and open questions, each with a quote that links to the audio; anything
+  whose quote is not in the transcript is flagged unverified and hidden
 
-Next: decisions and open questions, then search and Q&A. See the [product requirements](docs/PRD.md).
+Next: the full analysis pipeline, then search and Q&A. See the [product requirements](docs/PRD.md).
 
 ## Quickstart
 

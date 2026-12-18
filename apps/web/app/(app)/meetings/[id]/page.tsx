@@ -24,6 +24,27 @@ const clock = (ms: number) =>
     .slice(11, 19)
     .replace(/^00:0?|^0/, '');
 
+/** The quote an item came from, with its time as a link into the audio. */
+function Evidence({
+  item,
+  seek,
+}: {
+  item: { timeMs: number | null; quote: string | null };
+  seek: (ms: number) => void;
+}) {
+  if (!item.quote) return null;
+  return (
+    <p className="text-muted-foreground">
+      {item.timeMs !== null && (
+        <button type="button" className="mr-2 hover:underline" onClick={() => seek(item.timeMs!)}>
+          {clock(item.timeMs)}
+        </button>
+      )}
+      “{item.quote}”
+    </p>
+  );
+}
+
 export default function MeetingPage() {
   const { id } = useParams<{ id: string }>();
   const client = useQueryClient();
@@ -145,26 +166,37 @@ export default function MeetingPage() {
                         .join(' · ')}
                     </span>
                   </p>
-                  {item.quote && (
-                    <p className="text-muted-foreground">
-                      {item.timeMs !== null && (
-                        <button
-                          type="button"
-                          className="mr-2 hover:underline"
-                          onClick={() => seek(item.timeMs!)}
-                        >
-                          {clock(item.timeMs)}
-                        </button>
-                      )}
-                      “{item.quote}”
-                    </p>
-                  )}
+                  <Evidence item={item} seek={seek} />
                 </li>
               );
             })}
           </ul>
         </section>
       )}
+      {(['decision', 'open_question'] as const).map((kind) => {
+        const rows = data.decisions.filter((d) => d.kind === kind);
+        const title = kind === 'decision' ? 'Decisions' : 'Open questions';
+        return (
+          rows.length > 0 && (
+            <section key={kind} aria-label={title} className="mb-6 space-y-2">
+              <h2 className="font-semibold">{title}</h2>
+              <ul className="space-y-2 text-sm">
+                {rows.map((d) => (
+                  <li key={d.id} className="rounded-md border px-3 py-2">
+                    <p>
+                      <strong>{d.text}</strong>
+                      {d.decidedBy && (
+                        <span className="ml-2 text-muted-foreground">{d.decidedBy}</span>
+                      )}
+                    </p>
+                    <Evidence item={d} seek={seek} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )
+        );
+      })}
       {data.speakers.length > 0 && (
         <section aria-label="Speakers" className="mb-6 space-y-2">
           {data.speakers.map((speaker) => (

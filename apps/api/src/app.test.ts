@@ -7,6 +7,7 @@ import {
   meetings,
   processingJobs,
   actionItems,
+  decisions,
   speakers,
   summaries,
   transcriptSegments,
@@ -399,7 +400,22 @@ test('a transcript is private to its workspace, and naming a speaker renames the
     dueDate: '2026-12-21',
     sourceMs: 5000,
     evidenceQuote: "I'll send the deck",
+    verified: true,
   });
+  // The check could not back this one up, so it is not shown.
+  await db.insert(actionItems).values({ ...ids, task: 'Made up', verified: false });
+  await db.insert(decisions).values([
+    {
+      ...ids,
+      kind: 'decision',
+      text: 'Use Postgres',
+      decidedBy: 'Priya',
+      sourceMs: 7000,
+      evidenceQuote: 'we go with Postgres',
+      verified: true,
+    },
+    { ...ids, kind: 'open_question', text: 'Who owns it?', verified: false },
+  ]);
   await db.$client.end();
 
   const url = `/meetings/${meeting!.id}`;
@@ -420,6 +436,7 @@ test('a transcript is private to its workspace, and naming a speaker renames the
     title: 'Standup',
     speakersFailed: false,
     actionItems: [{ task: 'Send the deck', ownerName: 'Lee', dueDate: '2026-12-21', timeMs: 5000 }],
+    decisions: [{ kind: 'decision', text: 'Use Postgres', decidedBy: 'Priya', timeMs: 7000 }],
     summary: { tldr: 'Quick sync.', topics: [{ title: 'Hello', timeMs: 0 }] },
     speakers: [{ label: 'SPEAKER_00', name: 'Priya' }],
     segments: [{ text: 'Hi.', speakerId: speaker!.id }],

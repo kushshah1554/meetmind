@@ -303,6 +303,7 @@ export const decisions = pgTable(
     meetingId: uuid().notNull(),
     kind: decisionKind().notNull(),
     text: text().notNull(),
+    decidedBy: text(), // names as said in the meeting, comma separated; decisions only
     sourceMs: integer(),
     evidenceQuote: text(),
     verified: boolean().notNull().default(false),

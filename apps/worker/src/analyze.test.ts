@@ -2,6 +2,7 @@ import {
   actionItems,
   asc,
   createDb,
+  decisions,
   eq,
   meetings,
   processingJobs,
@@ -110,6 +111,21 @@ function fakeLlm(options: { wrongTime?: boolean } = {}) {
           return { data: parsed.data, callId: null };
         }
         const first = /\[(\d\d:\d\d:\d\d)\]/.exec(call.prompt)![1]!;
+        if (call.promptVersion === 'decisions.v1') {
+          const [, , line, n] = /\[(\d\d:\d\d:\d\d)\] \S+: (Point (\d+) is about the budget)/.exec(
+            call.prompt,
+          )!;
+          const parsed = call.schema.safeParse({
+            decisions: [
+              { text: `Decide ${n}`, decidedBy: ['Priya', 'Zed'], time: first, quote: line },
+            ],
+            questions: [
+              { text: 'Who owns the launch?', time: first, quote: 'Who owns the launch' },
+            ],
+          });
+          if (!parsed.success) throw new BadOutput(parsed.error.message);
+          return { data: parsed.data, callId: null };
+        }
         const time = options.wrongTime ? '99:00:00' : first;
         const answer = call.promptVersion.startsWith('summary-map')
           ? {
@@ -168,10 +184,12 @@ test('notes on every chunk, one summary from them, with names and versions', asy
   // Action items: the made-up one is gone, repeats from the overlap are one, owners are mapped.
   const items = await db.select().from(actionItems).where(eq(actionItems.meetingId, ids.meetingId));
   expect(new Set(seen).size).toBeLessThan(seen.length); // the overlap did repeat some
-  expect(items.map((i) => i.task).filter((t) => t.startsWith('Do thing'))).toHaveLength(
+  const shown = items.filter((i) => i.verified);
+  expect(shown.map((i) => i.task).filter((t) => t.startsWith('Do thing'))).toHaveLength(
     new Set(seen).size,
   );
-  expect(items.some((i) => i.task === 'Hire ten people')).toBe(false);
+  // The made-up one is kept, flagged, so the check's work can be counted.
+  expect(items.find((i) => i.task === 'Hire ten people')!.verified).toBe(false);
   const [priya, sam] = await db
     .select()
     .from(speakers)
@@ -187,6 +205,14 @@ test('notes on every chunk, one summary from them, with names and versions', asy
   });
   expect(byTask('Sam thing').ownerSpeakerId).toBe(sam!.id);
   expect(byTask('Zed thing')).toMatchObject({ ownerSpeakerId: null, ownerName: null });
+
+  // Decisions: one per chunk is real; the invented question is flagged; Zed was never named.
+  const rows = await db.select().from(decisions).where(eq(decisions.meetingId, ids.meetingId));
+  const real = rows.filter((r) => r.verified);
+  expect(real).toHaveLength(maps.length);
+  expect(real.every((r) => r.kind === 'decision' && r.decidedBy === 'Priya')).toBe(true);
+  expect(rows.filter((r) => !r.verified)).toHaveLength(maps.length);
+  expect(rows.some((r) => r.kind === 'open_question' && r.verified)).toBe(false);
 
   // Again: the finished chunks are not paid for twice, and there is still one summary.
   const again = fakeLlm();

@@ -147,6 +147,10 @@ export function groqAdapter(
             { role: 'system', content: system },
             { role: 'user', content: prompt },
           ],
+          // gpt-oss thinks before it answers and the thinking counts against the limit: with
+          // a long transcript it ran out before the JSON ended. Low effort fixed that but got
+          // "by Friday" wrong, so keep the thinking and give it room instead.
+          max_completion_tokens: 3000,
           // Groq cannot stream an answer that has to follow a schema.
           stream: !jsonSchema,
           // strict needs every field required (use nullable, not optional).

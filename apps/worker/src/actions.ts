@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Spoken } from './chunking.js';
+import { dedupe, locate, squash } from './grounding.js';
 import { parseClock, timeIn } from './times.js';
 
 export const ACTIONS = 'action-items.v1';
@@ -31,67 +32,45 @@ export const actionsSchema = (from: number, to: number, meetingDate: string) => 
 };
 type Extracted = z.infer<ReturnType<typeof actionsSchema>>['items'][number];
 
-export type Item = Omit<Extracted, 'time'> & { timeMs: number };
-
-/** Lower case, letters and digits only: "Send the report!" and "send the  report" match. */
-const squash = (text: string) =>
-  text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim();
+export type Item = Omit<Extracted, 'time'> & { timeMs: number; verified: boolean };
 
 /**
- * Keeps what the transcript backs up. An item whose quote is not in this part is dropped
- * (the model made it up); an owner nobody in this part is called is cleared.
+ * Checks each item against the transcript. A quote found there makes the item `verified`
+ * and moves its time to where the quote was said; one that is not found marks it
+ * unverified (the model made it up). An owner nobody in this part is called is cleared.
  */
 export function ground(items: Extracted[], lines: Spoken[], speakerNames: string[]) {
   const said = ` ${squash(lines.map((l) => l.text).join(' '))} `;
   const known = new Set(speakerNames.map(squash));
-  const grounded = items.filter((i) => squash(i.quote) && said.includes(` ${squash(i.quote)} `));
-  return {
-    dropped: items.length - grounded.length,
-    items: grounded.map(({ time, ...item }): Item => {
-      const owner = item.owner && squash(item.owner);
-      const named = owner && (known.has(owner) || said.includes(` ${owner} `));
-      return { ...item, owner: named ? item.owner : null, timeMs: parseClock(time)! };
-    }),
-  };
+  return items.map(({ time, ...item }): Item => {
+    const claimed = parseClock(time)!;
+    const found = locate(item.quote, lines, claimed);
+    const owner = item.owner && squash(item.owner);
+    const named = owner && (known.has(owner) || said.includes(` ${owner} `));
+    return {
+      ...item,
+      owner: named ? item.owner : null,
+      timeMs: found ?? claimed,
+      verified: found !== null,
+    };
+  });
 }
-
-const cosine = (a: number[], b: number[]) => {
-  const dot = a.reduce((sum, x, i) => sum + x * b[i]!, 0);
-  return dot / Math.sqrt(a.reduce((s, x) => s + x * x, 0) * b.reduce((s, x) => s + x * x, 0));
-};
-
-const NEAR_MS = 2 * 60_000;
-const SIMILAR = 0.85;
 
 /**
- * Chunks overlap, so one commitment can be found twice. The same words, or similar ones
- * (by embedding) said within two minutes of each other by the same owner, are one item.
- * `embed` is optional: without it only the same words are merged.
+ * The same commitment found in overlapping chunks, by the same owner (or an unknown one),
+ * is one item.
  */
-export async function mergeItems(items: Item[], embed?: (texts: string[]) => Promise<number[][]>) {
-  const sorted = items.toSorted((a, b) => a.timeMs - b.timeMs);
-  const vectors = embed ? await embed(sorted.map((i) => `clustering: ${i.task}`)) : undefined;
-  const kept: { item: Item; vector?: number[] }[] = [];
-  for (const [n, item] of sorted.entries()) {
-    const vector = vectors?.[n];
-    const twin = kept.find((k) => {
-      const sameOwner = !k.item.owner || !item.owner || squash(k.item.owner) === squash(item.owner);
-      const same = squash(k.item.task) === squash(item.task);
-      const near = Math.abs(k.item.timeMs - item.timeMs) <= NEAR_MS;
-      const alike = near && !!vector && !!k.vector && cosine(k.vector, vector) >= SIMILAR;
-      return sameOwner && (same || alike);
-    });
-    if (!twin) {
-      kept.push({ item, vector });
-      continue;
-    }
-    // The first one stays; the other may know what it did not.
-    twin.item.owner ??= item.owner;
-    twin.item.dueDate ??= item.dueDate;
-    twin.item.priority ??= item.priority;
-  }
-  return kept.map((k) => k.item);
-}
+export const mergeItems = (items: Item[], embed?: (texts: string[]) => Promise<number[][]>) =>
+  dedupe(
+    items,
+    {
+      text: (i) => i.task,
+      compatible: (a, b) => !a.owner || !b.owner || squash(a.owner) === squash(b.owner),
+      fill: (kept, other) => {
+        kept.owner ??= other.owner;
+        kept.dueDate ??= other.dueDate;
+        kept.priority ??= other.priority;
+      },
+    },
+    embed,
+  );

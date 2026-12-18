@@ -2,6 +2,7 @@ import {
   actionItems,
   and,
   asc,
+  decisions,
   desc,
   eq,
   mediaFiles,
@@ -52,7 +53,7 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
       .from(meetings)
       .where(and(eq(meetings.id, meetingId), eq(meetings.workspaceId, workspaceId)));
     if (!meeting) return;
-    const [segments, known, jobs, [summary], items] = await Promise.all([
+    const [segments, known, jobs, [summary], items, found] = await Promise.all([
       db
         .select()
         .from(transcriptSegments)
@@ -68,8 +69,14 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
       db
         .select()
         .from(actionItems)
-        .where(eq(actionItems.meetingId, meetingId))
+        // Items the grounding check could not back up are kept for counting, never shown.
+        .where(and(eq(actionItems.meetingId, meetingId), eq(actionItems.verified, true)))
         .orderBy(asc(actionItems.sourceMs)),
+      db
+        .select()
+        .from(decisions)
+        .where(and(eq(decisions.meetingId, meetingId), eq(decisions.verified, true)))
+        .orderBy(asc(decisions.sourceMs)),
     ]);
     // A speaker left over from an earlier run has no lines and is not shown.
     const heard = new Set(segments.map((s) => s.speakerId));
@@ -77,6 +84,14 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
       title: meeting.title,
       status: meeting.status,
       summary: summary?.content ?? null,
+      decisions: found.map((d) => ({
+        id: d.id,
+        kind: d.kind,
+        text: d.text,
+        decidedBy: d.decidedBy,
+        timeMs: d.sourceMs,
+        quote: d.evidenceQuote,
+      })),
       actionItems: items.map((i) => ({
         id: i.id,
         task: i.task,

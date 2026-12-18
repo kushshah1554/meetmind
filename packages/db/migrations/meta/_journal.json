@@ -71,6 +71,13 @@
       "when": 1797588088321,
       "tag": "0009_hard_jack_flag",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797594798551,
+      "tag": "0010_amused_stingray",
+      "breakpoints": true
     }
   ]
 }

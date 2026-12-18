@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { actionsSchema, ground, type Item, mergeItems } from './actions.js';
 import type { Spoken } from './chunking.js';
+import { locate } from './grounding.js';
 
 const line = (startMs: number, speaker: string, text: string): Spoken => ({
   startMs,
@@ -22,23 +23,37 @@ const raw = (over = {}) => ({
   ...over,
 });
 
-test('keeps what the transcript backs up and clears what it does not', () => {
-  const { items, dropped } = ground(
+test('a quote in the transcript verifies the item and moves it to where it was said', () => {
+  const items = ground(
     [
       raw(),
       raw({ quote: 'We will hire ten people' }), // made up
-      raw({ quote: 'Lee, can you book the room', owner: 'Lee', time: '00:00:20' }), // said aloud
+      raw({ quote: 'Lee, can you book the room', owner: 'Lee', time: '00:00:10' }), // wrong time
       raw({ quote: "I'll send the deck by Monday", owner: 'Zed' }), // nobody called Zed
     ],
     lines,
     ['Priya', 'Sam'],
   );
-  expect(dropped).toBe(1);
-  expect(items.map((i) => [i.owner, i.timeMs])).toEqual([
-    ['Priya', 10_000],
-    ['Lee', 20_000],
-    [null, 10_000],
+  expect(items.map((i) => [i.verified, i.owner, i.timeMs])).toEqual([
+    [true, 'Priya', 10_000],
+    [false, 'Priya', 10_000],
+    [true, 'Lee', 20_000],
+    [true, null, 10_000],
   ]);
+});
+
+test('a quote is found only if most of its word pairs are there', () => {
+  const near = [
+    line(0, 'A', 'ok'),
+    line(5000, 'A', 'so we all agreed to launch the new product on the fifteenth of January'),
+  ];
+  // One word dropped, still found, and the time is where it was said.
+  expect(
+    locate('so we agreed to launch the new product on the fifteenth of January', near, 0),
+  ).toBe(5000);
+  expect(locate('we agreed to ship the old product on the sixteenth of March', near, 0)).toBeNull();
+  expect(locate('launch', near, 0)).toBe(5000);
+  expect(locate('', near, 0)).toBeNull();
 });
 
 test('a deadline must be a real date from the meeting date on', () => {
@@ -66,6 +81,7 @@ const item = (over: Partial<Item>): Item => ({
   priority: null,
   timeMs: 0,
   quote: 'q',
+  verified: true,
   ...over,
 });
 
