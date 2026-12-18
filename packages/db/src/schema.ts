@@ -252,6 +252,7 @@ export const summaries = pgTable(
     llmCallId: uuid(), // the call that wrote the final text
     promptVersion: text().notNull(), // every prompt that went into it
     content: jsonb().$type<SummaryContent>().notNull(),
+    version: integer().notNull().default(1), // running it again adds a version, never overwrites
     createdAt: createdAt(),
   },
   (t) => [
@@ -260,7 +261,7 @@ export const summaries = pgTable(
       columns: [t.llmCallId, t.workspaceId],
       foreignColumns: [llmCalls.id, llmCalls.workspaceId],
     }),
-    unique().on(t.meetingId), // running it again replaces it
+    unique().on(t.meetingId, t.version),
     index().on(t.llmCallId),
     index().on(t.workspaceId, t.createdAt),
   ],
@@ -281,6 +282,7 @@ export const actionItems = pgTable(
     sourceMs: integer(),
     evidenceQuote: text(),
     verified: boolean().notNull().default(false),
+    version: integer().notNull().default(1),
     createdAt: createdAt(),
   },
   (t) => [
@@ -307,6 +309,7 @@ export const decisions = pgTable(
     sourceMs: integer(),
     evidenceQuote: text(),
     verified: boolean().notNull().default(false),
+    version: integer().notNull().default(1),
     createdAt: createdAt(),
   },
   (t) => [inMeeting(t), index().on(t.meetingId), index().on(t.workspaceId, t.createdAt)],
@@ -338,6 +341,7 @@ export const processingJobs = pgTable(
     provider: text(), // who did the work, where there is a choice (transcribe: local or groq)
     attempts: integer().notNull().default(0),
     progress: integer(), // percent, for a stage that can tell
+    version: integer(), // an analysis part: the version it last saved, which is the one shown
     error: text(),
     createdAt: createdAt(),
   },

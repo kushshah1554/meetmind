@@ -45,6 +45,12 @@ function Evidence({
   );
 }
 
+const PART_TITLES = {
+  summary: 'Summary',
+  actions: 'Action items',
+  decisions: 'Decisions',
+};
+
 export default function MeetingPage() {
   const { id } = useParams<{ id: string }>();
   const client = useQueryClient();
@@ -52,6 +58,12 @@ export default function MeetingPage() {
   const { data, isPending, isError } = useQuery({
     queryKey,
     queryFn: () => apiGet(`/meetings/${encodeURIComponent(id)}/transcript`, transcriptViewSchema),
+    // The progress stream is closed once the meeting is ready, so a part run again is polled.
+    refetchInterval: (query) =>
+      query.state.data?.parts.some((p) => p.status === 'active' || p.status === 'waiting') &&
+      query.state.data.status === 'ready'
+        ? 3000
+        : false,
   });
   const [progress, setProgress] = useState<MeetingProgress>();
   useEffect(() => {
@@ -104,6 +116,17 @@ export default function MeetingPage() {
     onSuccess: () => client.invalidateQueries({ queryKey }),
   });
 
+  const regenerate = useMutation({
+    mutationFn: async (part: string) => {
+      const response = await fetch(
+        `/api/meetings/${encodeURIComponent(id)}/parts/${part}/regenerate`,
+        { method: 'POST' },
+      );
+      if (!response.ok) throw new Error(`Could not start it (${response.status})`);
+    },
+    onSettled: () => client.invalidateQueries({ queryKey }),
+  });
+
   if (isPending) return <p role="status">Loading transcript…</p>;
   if (isError) return <p role="alert">Could not load this meeting.</p>;
   const names = new Map(data.speakers.map((s) => [s.id, s.name ?? s.label]));
@@ -125,6 +148,36 @@ export default function MeetingPage() {
         <p className="mb-4 text-sm text-muted-foreground">
           Speakers could not be identified, so the transcript has no names.
         </p>
+      )}
+      {data.status === 'ready' && (
+        <section aria-label="Analysis" className="mb-4 flex flex-wrap gap-x-6 gap-y-1 text-sm">
+          {data.parts.map(({ part, status }) => {
+            const running = status === 'active' || status === 'waiting';
+            return (
+              <span key={part} className="flex items-center gap-2">
+                {PART_TITLES[part]}
+                {running && <span className="text-muted-foreground">running…</span>}
+                {status === 'failed' && <span className="text-destructive">failed</span>}
+                {!running && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={regenerate.isPending}
+                    onClick={() => regenerate.mutate(part)}
+                  >
+                    {status === 'failed' ? 'Retry' : 'Regenerate'}
+                  </Button>
+                )}
+              </span>
+            );
+          })}
+          {regenerate.isError && (
+            <span role="alert" className="text-destructive">
+              {regenerate.error.message}
+            </span>
+          )}
+        </section>
       )}
       {data.summary && (
         <section aria-label="Summary" className="mb-6 space-y-3">

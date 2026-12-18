@@ -1,5 +1,6 @@
 import {
   actionItems,
+  and,
   asc,
   createDb,
   decisions,
@@ -12,7 +13,6 @@ import {
   workspaces,
 } from '@meetmind/db';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import { UnrecoverableError } from 'bullmq';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type { StartedTestContainer } from 'testcontainers';
 import type { z } from 'zod';
@@ -214,24 +214,81 @@ test('notes on every chunk, one summary from them, with names and versions', asy
   expect(rows.filter((r) => !r.verified)).toHaveLength(maps.length);
   expect(rows.some((r) => r.kind === 'open_question' && r.verified)).toBe(false);
 
-  // Again: the finished chunks are not paid for twice, and there is still one summary.
+  // Again, after a crash: every part is finished, so nothing is asked and nothing is added.
   const again = fakeLlm();
   await run(ids, again.llm, done);
-  expect(again.calls.map((c) => c.task)).toEqual(['summary']);
+  expect(again.calls).toEqual([]);
   expect(
     await db.select().from(summaries).where(eq(summaries.meetingId, ids.meetingId)),
   ).toHaveLength(1);
-  expect(
-    await db.select().from(actionItems).where(eq(actionItems.meetingId, ids.meetingId)),
-  ).toHaveLength(items.length);
+
+  // Regenerate one part: a new version of it, the old one kept, the others untouched.
+  const once = fakeLlm();
+  await run({ ...ids, part: 'actions' }, once.llm);
+  expect(once.calls.every((c) => c.promptVersion === 'action-items.v1')).toBe(true);
+  const all = await db.select().from(actionItems).where(eq(actionItems.meetingId, ids.meetingId));
+  expect(new Set(all.map((i) => i.version))).toEqual(new Set([1, 2]));
+  expect(all.filter((i) => i.version === 2)).toHaveLength(items.length);
+  const jobs = await db
+    .select()
+    .from(processingJobs)
+    .where(eq(processingJobs.meetingId, ids.meetingId));
+  expect(jobs.map((j) => [j.stage, j.status, j.version]).sort()).toEqual([
+    ['actions', 'completed', 2],
+    ['analyze', 'active', null],
+    ['decisions', 'completed', 1],
+    ['summary', 'completed', 1],
+  ]);
+  expect(jobs.find((j) => j.stage === 'analyze')!.progress).toBe(100);
 });
 
-test('a time the transcript cannot contain fails the step with the reason', async () => {
+test('one part failing leaves the others saved and the job done', async () => {
   const ids = await meeting(20);
-  await expect(run(ids, fakeLlm({ wrongTime: true }).llm)).rejects.toThrow(UnrecoverableError);
+  const { llm } = fakeLlm();
+  const broken = {
+    generateStructured: (task: string, call: { promptVersion: string }) => {
+      if (call.promptVersion === 'decisions.v1') throw new BadOutput('the model rambled');
+      return (llm as { generateStructured: (...a: unknown[]) => unknown }).generateStructured(
+        task,
+        call,
+      );
+    },
+  };
+  await run(ids, broken as never);
+  const jobs = await db
+    .select()
+    .from(processingJobs)
+    .where(eq(processingJobs.meetingId, ids.meetingId));
+  expect(jobs.map((j) => [j.stage, j.status, j.error]).sort()).toEqual([
+    ['actions', 'completed', null],
+    ['analyze', 'active', null],
+    ['decisions', 'failed', 'the model rambled'],
+    ['summary', 'completed', null],
+  ]);
+  expect(
+    await db.select().from(summaries).where(eq(summaries.meetingId, ids.meetingId)),
+  ).toHaveLength(1);
+
+  // Retrying just that part, with a working model, fills it in.
+  await run({ ...ids, part: 'decisions' }, fakeLlm().llm);
+  const [decided] = await db
+    .select()
+    .from(processingJobs)
+    .where(and(eq(processingJobs.meetingId, ids.meetingId), eq(processingJobs.stage, 'decisions')));
+  expect(decided).toMatchObject({ status: 'completed', version: 1, error: null });
+});
+
+test('a time the transcript cannot contain fails that part with the reason', async () => {
+  const ids = await meeting(20);
+  await run(ids, fakeLlm({ wrongTime: true }).llm);
   expect(await db.select().from(summaries).where(eq(summaries.meetingId, ids.meetingId))).toEqual(
     [],
   );
+  const [job] = await db
+    .select()
+    .from(processingJobs)
+    .where(and(eq(processingJobs.meetingId, ids.meetingId), eq(processingJobs.stage, 'summary')));
+  expect(job!.status).toBe('failed');
 });
 
 test('a recording without speech is saved as such, without asking the model', async () => {

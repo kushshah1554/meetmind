@@ -15,6 +15,7 @@ let workspaceId: string;
 let connection: { url: string; maxRetriesPerRequest: null };
 
 const ran: Stage[] = [];
+const statuses: string[] = []; // the meeting's status as each stage starts
 let broken: Stage | undefined;
 let hung: Stage | undefined;
 let limitedOnce = false;
@@ -40,8 +41,10 @@ beforeAll(async () => {
   flows = new FlowProducer({ connection });
   const handler =
     (stage: Stage): Handler =>
-    async (_data, _signal, checkpoint) => {
+    async ({ meetingId, part }, _signal, checkpoint) => {
       ran.push(stage);
+      const [m] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
+      if (!part) statuses.push(m!.status);
       if (limitedOnce && stage === 'transcribe') {
         if (!checkpoint.done.first) {
           await checkpoint.save('first', 'kept');
@@ -71,6 +74,7 @@ afterAll(async () => {
 /** Runs a new meeting through the queues until it is ready or failed. */
 async function run() {
   ran.length = 0;
+  statuses.length = 0;
   const [meeting] = await db.insert(meetings).values({ workspaceId, title: 't' }).returning();
   const meetingId = meeting!.id;
   await db
@@ -103,6 +107,35 @@ async function run() {
 test('a meeting flows through every stage in order', async () => {
   expect(await run()).toEqual({ status: 'ready', stages: Array(4).fill(['completed', 1, null]) });
   expect(ran).toEqual(STAGES);
+  expect(statuses).toEqual(['processing', 'processing', 'analyzing', 'analyzing']);
+}, 30_000);
+
+test('a job for one analysis part leaves the meeting and the analyze stage alone', async () => {
+  const { meetingId } = await (async () => {
+    const [m] = await db.select().from(meetings).where(eq(meetings.status, 'ready')).limit(1);
+    return { meetingId: m!.id };
+  })();
+  const before = await db
+    .select()
+    .from(processingJobs)
+    .where(eq(processingJobs.meetingId, meetingId));
+  const queue = new Queue('analyze', { connection });
+  ran.length = 0;
+  await queue.add(
+    'analyze',
+    { meetingId, workspaceId, part: 'actions' },
+    { jobId: `${meetingId}-actions-1` },
+  );
+  await vi.waitFor(() => expect(ran).toEqual(['analyze']), { timeout: 10_000, interval: 100 });
+  await new Promise((done) => setTimeout(done, 300));
+  await queue.close();
+  const after = await db
+    .select()
+    .from(processingJobs)
+    .where(eq(processingJobs.meetingId, meetingId));
+  expect(after).toEqual(before);
+  const [m] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
+  expect(m!.status).toBe('ready');
 }, 30_000);
 
 test('a failing stage is tried three times, then the meeting fails', async () => {

@@ -10,6 +10,7 @@ import {
 import type { FastifyRequest } from 'fastify';
 import type { OutgoingHttpHeaders } from 'node:http';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { PARTS, type Part, type StageData } from '@meetmind/shared/queue';
 import { z } from 'zod';
 import type { Auth } from '../auth.js';
 import { httpError, problemSchema } from '../problem.js';
@@ -38,7 +39,9 @@ export const meetingRoutes: FastifyPluginAsyncZod<{
   uploads: UploadService;
   playback: PlaybackService;
   feed: ProgressFeed;
-}> = async (app, { auth, workspaces, meetings, uploads, playback, feed }) => {
+  /** Adds a job that runs one analysis part again. */
+  regenerate: (data: StageData & { part: Part }) => Promise<unknown>;
+}> = async (app, { auth, workspaces, meetings, uploads, playback, feed, regenerate }) => {
   const writer = [requireAuth(auth, workspaces), requireWriter];
 
   app.post(
@@ -90,6 +93,34 @@ export const meetingRoutes: FastifyPluginAsyncZod<{
     async (request, reply) => {
       await uploads.complete(request.params.id, request.workspaceId);
       return reply.code(204).send(null);
+    },
+  );
+
+  app.post(
+    '/meetings/:id/parts/:part/regenerate',
+    {
+      preHandler: writer,
+      schema: {
+        tags: ['meetings'],
+        summary: 'Run the summary, action items or decisions again, as a new version',
+        params: params.extend({ part: z.enum(PARTS) }),
+        response: { 202: z.null() },
+      },
+    },
+    async (request, reply) => {
+      const { id, part } = request.params;
+      const ids = { meetingId: id, workspaceId: request.workspaceId };
+      const queued = await meetings.queuePart(ids, part);
+      if (queued === 'missing') throw httpError(404, 'No such meeting');
+      if (queued === 'not-ready') throw httpError(409, 'The meeting is still being processed');
+      if (queued === 'busy') throw httpError(409, 'This part is already running');
+      try {
+        await regenerate({ ...ids, part });
+      } catch (error) {
+        await meetings.failPart(ids, part);
+        throw error;
+      }
+      return reply.code(202).send(null);
     },
   );
 

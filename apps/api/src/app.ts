@@ -7,7 +7,7 @@ import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import { createDb } from '@meetmind/db';
 import type { Env } from '@meetmind/shared/env';
-import { STAGES } from '@meetmind/shared/queue';
+import { partJob, STAGES } from '@meetmind/shared/queue';
 import { FlowProducer, Queue } from 'bullmq';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import {
@@ -97,10 +97,22 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
   const meetings = meetingRepository(db);
   const uploads = uploadService(meetings, s3, env.S3_BUCKET, (flow) => flows.add(flow));
   const playback = playbackService(s3, env.S3_BUCKET);
+  const analyzeQueue = queues.find((q) => q.name === 'analyze')!;
   const feed = progressFeed(redis, (err) => app.log.warn({ err }, 'redis subscriber error'));
   // Open event streams would otherwise keep the server from closing.
   app.addHook('preClose', async () => feed.close());
-  await app.register(meetingRoutes, { auth, workspaces, meetings, uploads, playback, feed });
+  await app.register(meetingRoutes, {
+    auth,
+    workspaces,
+    meetings,
+    uploads,
+    playback,
+    feed,
+    regenerate: (data) => {
+      const { name, data: jobData, opts } = partJob(data);
+      return analyzeQueue.add(name, jobData, opts);
+    },
+  });
 
   await app.register(adminRoutes, {
     auth,

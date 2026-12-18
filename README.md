@@ -21,8 +21,10 @@ Working now:
 - Action items with owner, deadline and the exact quote, each checked against the transcript
 - Decisions (who agreed) and open questions, each with a quote that links to the audio; anything
   whose quote is not in the transcript is flagged unverified and hidden
+- Summary, action items and decisions run side by side; one failing leaves the rest usable, and
+  each can be retried or regenerated as a new version
 
-Next: the full analysis pipeline, then search and Q&A. See the [product requirements](docs/PRD.md).
+Next: embeddings, then search and Q&A. See the [product requirements](docs/PRD.md).
 
 ## Quickstart
 

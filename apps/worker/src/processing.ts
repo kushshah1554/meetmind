@@ -22,6 +22,15 @@ export class RateLimited extends Error {
   }
 }
 
+/** The meeting's status while each stage runs. */
+const RUNNING: Record<Stage, MeetingStatus> = {
+  media: 'processing',
+  transcribe: 'processing',
+  analyze: 'analyzing',
+  embed: 'analyzing',
+};
+const ACTIVE: MeetingStatus[] = ['uploading', 'queued', 'processing', 'transcribed', 'analyzing'];
+
 const MINUTE = 60_000;
 const TIMEOUT_MS: Record<Stage, number> = {
   media: 30 * MINUTE,
@@ -87,13 +96,18 @@ export function startWorkers(options: {
     const worker = new Worker<StageData & { done?: Record<string, unknown> }>(
       stage,
       async (job) => {
-        await setStage(stage, job.data, {
-          status: 'active',
-          attempts: job.attemptsMade + 1,
-          error: null,
-        });
-        // 'failed' is included so that a retry from Bull Board revives the meeting.
-        await setMeeting(job.data, 'processing', ['uploading', 'queued', 'processing', 'failed']);
+        // A job for one analysis part only is not a step of the pipeline: the meeting is
+        // already usable, and the part keeps its own status.
+        const track = job.data.part === undefined;
+        if (track) {
+          await setStage(stage, job.data, {
+            status: 'active',
+            attempts: job.attemptsMade + 1,
+            error: null,
+          });
+          // 'failed' is included so that a retry from Bull Board revives the meeting.
+          await setMeeting(job.data, RUNNING[stage], [...ACTIVE, 'failed']);
+        }
 
         const signal = AbortSignal.timeout(timeouts[stage]);
         const timedOut = new Promise<never>((_, reject) => {
@@ -112,29 +126,33 @@ export function startWorkers(options: {
         } catch (error) {
           if (!(error instanceof RateLimited)) throw error;
           console.warn(`worker: ${job.id}: ${error.message}`);
-          await setStage(stage, job.data, {
-            status: 'waiting',
-            attempts: job.attemptsMade,
-            error: error.message,
-          });
+          if (track) {
+            await setStage(stage, job.data, {
+              status: 'waiting',
+              attempts: job.attemptsMade,
+              error: error.message,
+            });
+          }
           // Holds back the whole queue: the limit belongs to the account, not to this job.
           await worker.rateLimit(error.retryAfterMs);
           throw Worker.RateLimitError();
         }
 
+        if (!track) return;
         await setStage(stage, job.data, {
           status: 'completed',
           attempts: job.attemptsMade + 1,
           error: null,
         });
-        if (stage === STAGES.at(-1)) await setMeeting(job.data, 'ready', ['processing']);
+        if (stage === 'transcribe') await setMeeting(job.data, 'transcribed', ['processing']);
+        if (stage === STAGES.at(-1)) await setMeeting(job.data, 'ready', ACTIVE);
       },
       { connection, ...(limiter && { limiter }) },
     );
 
     // An event rather than a catch block: it also covers jobs that stalled once too often.
     worker.on('failed', (job: Job<StageData> | undefined, error) => {
-      if (!job) return;
+      if (!job || job.data.part) return;
       const final = job.finishedOn !== undefined;
       const write = (async () => {
         await setStage(stage, job.data, {
@@ -142,7 +160,7 @@ export function startWorkers(options: {
           attempts: job.attemptsMade,
           error: error.message.slice(0, 1000),
         });
-        if (final) await setMeeting(job.data, 'failed', ['queued', 'processing']);
+        if (final) await setMeeting(job.data, 'failed', ACTIVE);
       })()
         .catch((err) => console.error(`worker: could not record failure of ${job.id}`, err))
         .finally(() => pending.delete(write));

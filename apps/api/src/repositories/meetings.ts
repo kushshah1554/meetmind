@@ -3,6 +3,7 @@ import {
   and,
   asc,
   decisions,
+  notInArray,
   desc,
   eq,
   mediaFiles,
@@ -14,7 +15,7 @@ import {
   type createDb,
 } from '@meetmind/db';
 import type { MeetingStatus } from '@meetmind/shared';
-import { STAGES, type StageData } from '@meetmind/shared/queue';
+import { PARTS, type Part, STAGES, type StageData } from '@meetmind/shared/queue';
 
 type NewUpload = {
   meetingId: string;
@@ -53,7 +54,7 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
       .from(meetings)
       .where(and(eq(meetings.id, meetingId), eq(meetings.workspaceId, workspaceId)));
     if (!meeting) return;
-    const [segments, known, jobs, [summary], items, found] = await Promise.all([
+    const [segments, known, jobs, summaries_, items, found] = await Promise.all([
       db
         .select()
         .from(transcriptSegments)
@@ -80,28 +81,39 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
     ]);
     // A speaker left over from an earlier run has no lines and is not shown.
     const heard = new Set(segments.map((s) => s.speakerId));
+    const shown = (part: Part) => jobs.find((j) => j.stage === part)?.version ?? 1;
     return {
       title: meeting.title,
       status: meeting.status,
-      summary: summary?.content ?? null,
-      decisions: found.map((d) => ({
-        id: d.id,
-        kind: d.kind,
-        text: d.text,
-        decidedBy: d.decidedBy,
-        timeMs: d.sourceMs,
-        quote: d.evidenceQuote,
+      // The version each part last saved is the one shown; older ones stay in the database.
+      summary: summaries_.find((s) => s.version === shown('summary'))?.content ?? null,
+      parts: PARTS.map((part) => ({
+        part,
+        // Meetings from before the parts had rows of their own.
+        status: jobs.find((j) => j.stage === part)?.status ?? 'completed',
       })),
-      actionItems: items.map((i) => ({
-        id: i.id,
-        task: i.task,
-        ownerSpeakerId: i.ownerSpeakerId,
-        ownerName: i.ownerName,
-        dueDate: i.dueDate,
-        priority: i.priority,
-        timeMs: i.sourceMs,
-        quote: i.evidenceQuote,
-      })),
+      decisions: found
+        .filter((d) => d.version === shown('decisions'))
+        .map((d) => ({
+          id: d.id,
+          kind: d.kind,
+          text: d.text,
+          decidedBy: d.decidedBy,
+          timeMs: d.sourceMs,
+          quote: d.evidenceQuote,
+        })),
+      actionItems: items
+        .filter((i) => i.version === shown('actions'))
+        .map((i) => ({
+          id: i.id,
+          task: i.task,
+          ownerSpeakerId: i.ownerSpeakerId,
+          ownerName: i.ownerName,
+          dueDate: i.dueDate,
+          priority: i.priority,
+          timeMs: i.sourceMs,
+          quote: i.evidenceQuote,
+        })),
       speakersFailed: jobs.some((j) => j.stage === 'diarize' && j.status === 'failed'),
       speakers: known
         .filter((s) => heard.has(s.id))
@@ -180,6 +192,36 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
       .insert(processingJobs)
       .values(STAGES.map((stage) => ({ meetingId, workspaceId, stage, status: 'waiting' })))
       .onConflictDoNothing(),
+
+  /**
+   * Marks one analysis part as waiting to run again. 'missing': no such meeting;
+   * 'not-ready': the pipeline is still running; 'busy': it is already running.
+   */
+  async queuePart(ids: { meetingId: string; workspaceId: string }, part: Part) {
+    const [meeting] = await db
+      .select({ status: meetings.status })
+      .from(meetings)
+      .where(and(eq(meetings.id, ids.meetingId), eq(meetings.workspaceId, ids.workspaceId)));
+    if (!meeting) return 'missing';
+    if (meeting.status !== 'ready') return 'not-ready';
+    const queued = await db
+      .insert(processingJobs)
+      .values({ ...ids, stage: part, status: 'waiting' })
+      .onConflictDoUpdate({
+        target: [processingJobs.meetingId, processingJobs.stage],
+        set: { status: 'waiting', error: null },
+        setWhere: notInArray(processingJobs.status, ['active', 'waiting']),
+      })
+      .returning({ id: processingJobs.id });
+    return queued.length ? 'queued' : 'busy';
+  },
+
+  /** For when a part was marked waiting but its job could not be added. */
+  failPart: (ids: { meetingId: string; workspaceId: string }, part: Part) =>
+    db
+      .update(processingJobs)
+      .set({ status: 'failed', error: 'Could not be queued' })
+      .where(and(eq(processingJobs.meetingId, ids.meetingId), eq(processingJobs.stage, part))),
 
   /** Moves a meeting on from 'uploading'; does nothing if something else already did. */
   finishUpload: (meetingId: string, status: MeetingStatus) =>

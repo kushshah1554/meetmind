@@ -1,7 +1,16 @@
 import { z } from 'zod';
 
 /** Lifecycle of a meeting; mirrored by the meetings.status enum in @meetmind/db. */
-export const MEETING_STATUSES = ['uploading', 'queued', 'processing', 'ready', 'failed'] as const;
+/** uploading → queued → processing → transcribed → analyzing → ready, or failed. */
+export const MEETING_STATUSES = [
+  'uploading',
+  'queued',
+  'processing',
+  'transcribed',
+  'analyzing',
+  'ready',
+  'failed',
+] as const;
 export type MeetingStatus = (typeof MEETING_STATUSES)[number];
 
 // API response shapes: the API serialises with these and the web app parses with them.
@@ -76,6 +85,10 @@ export const transcriptViewSchema = z.object({
   status: z.enum(MEETING_STATUSES),
   /** Why there are no speaker labels, when labelling was tried and failed. */
   speakersFailed: z.boolean(),
+  /** The three analysis steps, each of which can fail or be run again on its own. */
+  parts: z.array(
+    z.object({ part: z.enum(['summary', 'actions', 'decisions']), status: z.string() }),
+  ),
   /** Decisions and open questions the transcript backs up. */
   decisions: z.array(
     z.object({

@@ -6,6 +6,7 @@ import {
   actionItems,
   createDb,
   decisions,
+  desc,
   eq,
   meetings,
   processingJobs,
@@ -13,11 +14,11 @@ import {
   summaries,
   transcriptSegments,
 } from '@meetmind/db';
-import { UnrecoverableError } from 'bullmq';
+import { PARTS, type Part } from '@meetmind/shared/queue';
 import { z } from 'zod';
 import { type Chunk, chunkTranscript } from './chunking.js';
-import { type Embedder, LlmError } from './llm-providers.js';
-import { BadOutput, type Llm } from './llm.js';
+import type { Embedder } from './llm-providers.js';
+import type { Llm } from './llm.js';
 import type { Handler } from './processing.js';
 import { ACTIONS, actionsSchema, ground, type Item, mergeItems } from './actions.js';
 import {
@@ -73,6 +74,17 @@ function renderNotes(parts: { chunk: Chunk; notes: Notes }[]) {
     .join('\n\n');
 }
 
+type Tx = Parameters<Parameters<ReturnType<typeof createDb>['transaction']>[0]>[0];
+/** What a part computed, ready to be saved as one new version. */
+type Write = (tx: Tx, version: number) => Promise<void>;
+
+const TABLES = { summary: summaries, actions: actionItems, decisions } as const;
+
+/**
+ * The analysis, in three independent parts that run side by side. Each saves its own
+ * result as a new version when it is finished, and records its own status: one failing
+ * leaves the others, and the meeting, usable. With `part` in the job, only that one runs.
+ */
 export function analyzeStage(deps: {
   db: ReturnType<typeof createDb>;
   llm: Pick<Llm, 'generateStructured'>;
@@ -81,9 +93,9 @@ export function analyzeStage(deps: {
 }): Handler {
   const { db, llm, embed, notify } = deps;
 
-  return async ({ meetingId, workspaceId }, signal, checkpoint) => {
+  return async ({ meetingId, workspaceId, part: only }, signal, checkpoint) => {
     const meeting = { workspaceId, meetingId };
-    const [rows, named, [row]] = await Promise.all([
+    const [rows, named, [row], before] = await Promise.all([
       db
         .select()
         .from(transcriptSegments)
@@ -96,6 +108,7 @@ export function analyzeStage(deps: {
         .orderBy(asc(transcriptSegments.startMs)),
       db.select().from(speakers).where(eq(speakers.meetingId, meetingId)),
       db.select().from(meetings).where(eq(meetings.id, meetingId)),
+      db.select().from(processingJobs).where(eq(processingJobs.meetingId, meetingId)),
     ]);
     // "Friday" in the recording means the Friday after this day.
     const when = (row?.recordedAt ?? row?.createdAt ?? new Date()).toISOString().slice(0, 10);
@@ -104,97 +117,104 @@ export function analyzeStage(deps: {
       timeZone: 'UTC',
     });
     const names = new Map(named.map((s) => [s.id, s.displayName ?? s.label]));
+    const speakerNames = named.flatMap((s) => [s.label, ...(s.displayName ? [s.displayName] : [])]);
     const chunks = chunkTranscript(
       rows.map((s) => ({ ...s, speaker: s.speakerId ? (names.get(s.speakerId) ?? null) : null })),
     );
 
-    const save = (
-      content: { tldr: string; topics: { title: string; timeMs: number }[]; overview: string },
-      extra: { callId: string | null; promptVersion: string },
-    ) =>
-      db
-        .insert(summaries)
-        .values({
-          ...meeting,
-          llmCallId: extra.callId,
-          promptVersion: extra.promptVersion,
-          content,
-        })
-        .onConflictDoUpdate({
-          target: summaries.meetingId,
-          set: { llmCallId: extra.callId, promptVersion: extra.promptVersion, content },
-        });
-    if (!chunks.length) {
-      await save(
-        { tldr: 'No speech was found in this recording.', topics: [], overview: '' },
-        { callId: null, promptVersion: 'none' },
-      );
-      return;
-    }
-
-    const progress = async (done: number) => {
+    // The analyze row's percentage covers all three parts; a single part has no row of its own.
+    const total = 3 * chunks.length + 1;
+    let steps = 0;
+    const tick = async () => {
+      steps++;
+      if (only) return;
       await db
         .update(processingJobs)
-        .set({ progress: Math.round((done / (3 * chunks.length + 1)) * 100) })
+        .set({ progress: Math.round((steps / total) * 100) })
         .where(and(eq(processingJobs.meetingId, meetingId), eq(processingJobs.stage, 'analyze')));
       notify?.(meetingId);
     };
-    // Bad output will not get better on its own, and a refused key stays refused.
-    const unrecoverable = (error: unknown) => {
-      const stays = error instanceof BadOutput || (error instanceof LlmError && !error.retryable);
-      return stays ? new UnrecoverableError((error as Error).message) : error;
+
+    const setPart = async (
+      part: Part,
+      values: { status: string; error?: string | null; version?: number },
+    ) => {
+      await db
+        .insert(processingJobs)
+        .values({ ...meeting, stage: part, ...values })
+        .onConflictDoUpdate({
+          target: [processingJobs.meetingId, processingJobs.stage],
+          set: values,
+        });
+      notify?.(meetingId);
     };
 
-    const extract = async (chunk: Chunk) => {
-      const from = chunk.lines[0]!.startMs;
-      const to = chunk.lines.at(-1)!.endMs;
-      const { data } = await llm.generateStructured('extract', {
-        ...meeting,
-        promptVersion: ACTIONS,
-        system: prompts[ACTIONS],
-        prompt: `Meeting date: ${weekday} ${when}\n\n<transcript>\n${chunk.text}\n</transcript>`,
-        schema: actionsSchema(from, to, when),
-        signal,
+    const chunkTimes = (chunk: Chunk) =>
+      [chunk.lines[0]!.startMs, chunk.lines.at(-1)!.endMs] as const;
+    /** Asks once per chunk, keeping each answer on the job so a retry does not pay twice. */
+    const perChunk = async <T>(
+      prompt: string,
+      ask: (chunk: Chunk) => Promise<T>,
+      keyOf: (chunk: Chunk) => string,
+      onEach: (answer: T, chunk: Chunk) => void,
+    ) => {
+      for (const chunk of chunks) {
+        const key = `${prompt}:${createHash('sha1').update(keyOf(chunk)).digest('hex')}`;
+        let answer = checkpoint.done[key] as T | undefined;
+        if (!answer) {
+          answer = await ask(chunk);
+          await checkpoint.save(key, answer);
+        }
+        onEach(answer, chunk);
+        await tick();
+      }
+    };
+    const fuzzy = embed && ((texts: string[]) => embed(texts, signal));
+    // Only the fuzzy part needs the embedding model; same-words duplicates still go.
+    const orSameWords = <T>(merge: (embedder?: typeof fuzzy) => Promise<T>) =>
+      merge(fuzzy).catch((error) => {
+        console.warn(`worker: ${meetingId} embeddings unavailable: ${error.message}`);
+        return merge();
       });
-      return data.items;
-    };
 
-    const extractDecisions = async (chunk: Chunk) => {
-      const { data } = await llm.generateStructured('extract', {
-        ...meeting,
-        promptVersion: DECISIONS,
-        system: prompts[DECISIONS],
-        prompt: `<transcript>\n${chunk.text}\n</transcript>`,
-        schema: decisionsSchema(chunk.lines[0]!.startMs, chunk.lines.at(-1)!.endMs),
-        signal,
-      });
-      return data;
-    };
-    const speakerNames = named.flatMap((s) => [s.label, ...(s.displayName ? [s.displayName] : [])]);
-
-    try {
+    const summary = async (): Promise<Write> => {
+      const save =
+        (
+          content: { tldr: string; topics: { title: string; timeMs: number }[]; overview: string },
+          promptVersion: string,
+          callId: string | null,
+        ): Write =>
+        async (tx, version) => {
+          await tx
+            .insert(summaries)
+            .values({ ...meeting, llmCallId: callId, promptVersion, content, version });
+        };
+      if (!chunks.length) {
+        await tick();
+        return save(
+          { tldr: 'No speech was found in this recording.', topics: [], overview: '' },
+          'none',
+          null,
+        );
+      }
       // Map: notes on each chunk, one at a time (a local model cannot do two at once).
       const parts: { chunk: Chunk; notes: Notes }[] = [];
-      for (const [i, chunk] of chunks.entries()) {
-        // Kept on the job, so a retry does not pay for finished chunks again.
-        const key = `${MAP}:${createHash('sha1').update(chunk.text).digest('hex')}`;
-        let notes = checkpoint.done[key] as Notes | undefined;
-        if (!notes) {
-          const from = chunk.lines[0]!.startMs;
-          const to = chunk.lines.at(-1)!.endMs;
-          ({ data: notes } = await llm.generateStructured('extract', {
+      await perChunk(
+        MAP,
+        async (chunk) => {
+          const { data } = await llm.generateStructured('extract', {
             ...meeting,
             promptVersion: MAP,
             system: prompts[MAP],
             prompt: `<transcript>\n${chunk.text}\n</transcript>`,
-            schema: mapSchema(from, to),
+            schema: mapSchema(...chunkTimes(chunk)),
             signal,
-          }));
-          await checkpoint.save(key, notes);
-        }
-        parts.push({ chunk, notes });
-        await progress(i + 1);
-      }
+          });
+          return data;
+        },
+        (chunk) => chunk.text,
+        (notes, chunk) => parts.push({ chunk, notes }),
+      );
 
       // Reduce: one summary from all the notes.
       const end = chunks.at(-1)!.lines.at(-1)!.endMs;
@@ -206,68 +226,51 @@ export function analyzeStage(deps: {
         schema: reduceSchema(end),
         signal,
       });
-      signal.throwIfAborted();
-      await save(
+      await tick();
+      return save(
         {
           tldr: data.tldr,
           topics: data.topics.map((t) => ({ title: t.title, timeMs: parseClock(t.time)! })),
           overview: data.overview,
         },
-        { callId, promptVersion: `${MAP}+${REDUCE}` },
+        `${MAP}+${REDUCE}`,
+        callId,
       );
-      await progress(chunks.length + 1);
+    };
 
-      // Action items, chunk by chunk, then one list without the overlap's repeats.
+    const actions = async (): Promise<Write> => {
       const found: Item[] = [];
-      for (const [i, chunk] of chunks.entries()) {
-        const key = `${ACTIONS}:${createHash('sha1')
-          .update(when + chunk.text)
-          .digest('hex')}`;
-        let items = checkpoint.done[key] as Awaited<ReturnType<typeof extract>> | undefined;
-        if (!items) {
-          items = await extract(chunk);
-          await checkpoint.save(key, items);
-        }
-        found.push(...ground(items, chunk.lines, speakerNames));
-        await progress(chunks.length + 1 + i + 1);
-      }
-
-      // Decisions and open questions, the same way.
-      const decided: Found[] = [];
-      for (const [i, chunk] of chunks.entries()) {
-        const key = `${DECISIONS}:${createHash('sha1').update(chunk.text).digest('hex')}`;
-        let out = checkpoint.done[key] as Awaited<ReturnType<typeof extractDecisions>> | undefined;
-        if (!out) {
-          out = await extractDecisions(chunk);
-          await checkpoint.save(key, out);
-        }
-        decided.push(...groundDecisions(out, chunk.lines, speakerNames));
-        await progress(2 * chunks.length + 1 + i + 1);
-      }
-
+      await perChunk(
+        ACTIONS,
+        async (chunk) => {
+          const { data } = await llm.generateStructured('extract', {
+            ...meeting,
+            promptVersion: ACTIONS,
+            system: prompts[ACTIONS],
+            prompt: `Meeting date: ${weekday} ${when}\n\n<transcript>\n${chunk.text}\n</transcript>`,
+            schema: actionsSchema(...chunkTimes(chunk), when),
+            signal,
+          });
+          return data.items;
+        },
+        (chunk) => when + chunk.text,
+        (items, chunk) => found.push(...ground(items, chunk.lines, speakerNames)),
+      );
       // Items the transcript does not back up are kept, flagged unverified and not shown,
       // so the share the check removes can be counted later.
-      const [good, bad] = [found.filter((i) => i.verified), found.filter((i) => !i.verified)];
-      const [goodDecided, badDecided] = [
-        decided.filter((i) => i.verified),
-        decided.filter((i) => !i.verified),
-      ];
-      if (bad.length || badDecided.length)
+      const bad = found.filter((i) => !i.verified);
+      if (bad.length)
         console.warn(
-          `worker: ${meetingId} unverified: ${bad.length} of ${found.length} action items, ` +
-            `${badDecided.length} of ${decided.length} decisions and questions`,
+          `worker: ${meetingId} unverified: ${bad.length} of ${found.length} action items`,
         );
-      const fuzzy = embed && ((texts: string[]) => embed(texts, signal));
-      // Only the fuzzy part needs the embedding model; same-words duplicates still go.
-      const orSameWords = <T>(merge: (embedder?: typeof fuzzy) => Promise<T>) =>
-        merge(fuzzy).catch((error) => {
-          console.warn(`worker: ${meetingId} embeddings unavailable: ${error.message}`);
-          return merge();
-        });
-      const merged = [...(await orSameWords((e) => mergeItems(good, e))), ...bad];
-      const mergedDecided = [
-        ...(await orSameWords((e) => mergeFound(goodDecided, e))),
-        ...badDecided,
+      const merged = [
+        ...(await orSameWords((e) =>
+          mergeItems(
+            found.filter((i) => i.verified),
+            e,
+          ),
+        )),
+        ...bad,
       ];
       const bySpeaker = new Map(
         named.flatMap((s) => [
@@ -275,29 +278,14 @@ export function analyzeStage(deps: {
           ...(s.displayName ? [[s.displayName.toLowerCase(), s.id] as const] : []),
         ]),
       );
-      signal.throwIfAborted();
-      await db.transaction(async (tx) => {
-        // shortcut: running it again replaces every item; match by quote once status is editable.
-        await tx.delete(actionItems).where(eq(actionItems.meetingId, meetingId));
-        await tx.delete(decisions).where(eq(decisions.meetingId, meetingId));
-        if (mergedDecided.length)
-          await tx.insert(decisions).values(
-            mergedDecided.map((d) => ({
-              ...meeting,
-              kind: d.kind,
-              text: d.text,
-              decidedBy: d.decidedBy,
-              sourceMs: d.timeMs,
-              evidenceQuote: d.quote,
-              verified: d.verified,
-            })),
-          );
+      return async (tx, version) => {
         if (!merged.length) return;
         await tx.insert(actionItems).values(
           merged.map((item) => {
             const speakerId = item.owner ? bySpeaker.get(item.owner.toLowerCase()) : undefined;
             return {
               ...meeting,
+              version,
               task: item.task,
               ownerSpeakerId: speakerId,
               ownerName: speakerId ? null : item.owner,
@@ -309,9 +297,89 @@ export function analyzeStage(deps: {
             };
           }),
         );
-      });
-    } catch (error) {
-      throw unrecoverable(error);
-    }
+      };
+    };
+
+    const decided = async (): Promise<Write> => {
+      const found: Found[] = [];
+      await perChunk(
+        DECISIONS,
+        async (chunk) => {
+          const { data } = await llm.generateStructured('extract', {
+            ...meeting,
+            promptVersion: DECISIONS,
+            system: prompts[DECISIONS],
+            prompt: `<transcript>\n${chunk.text}\n</transcript>`,
+            schema: decisionsSchema(...chunkTimes(chunk)),
+            signal,
+          });
+          return data;
+        },
+        (chunk) => chunk.text,
+        (out, chunk) => found.push(...groundDecisions(out, chunk.lines, speakerNames)),
+      );
+      const bad = found.filter((i) => !i.verified);
+      if (bad.length)
+        console.warn(
+          `worker: ${meetingId} unverified: ${bad.length} of ${found.length} decisions and questions`,
+        );
+      const merged = [
+        ...(await orSameWords((e) =>
+          mergeFound(
+            found.filter((i) => i.verified),
+            e,
+          ),
+        )),
+        ...bad,
+      ];
+      return async (tx, version) => {
+        if (!merged.length) return;
+        await tx.insert(decisions).values(
+          merged.map((d) => ({
+            ...meeting,
+            version,
+            kind: d.kind,
+            text: d.text,
+            decidedBy: d.decidedBy,
+            sourceMs: d.timeMs,
+            evidenceQuote: d.quote,
+            verified: d.verified,
+          })),
+        );
+      };
+    };
+
+    const work = { summary, actions, decisions: decided };
+    const run = async (part: Part) => {
+      // After a crash the job runs again: what finished is kept, not done twice.
+      if (!only && before.some((r) => r.stage === part && r.status === 'completed')) {
+        steps += part === 'summary' ? chunks.length + 1 : chunks.length;
+        return;
+      }
+      try {
+        await setPart(part, { status: 'active', error: null });
+        const write = await work[part]();
+        signal.throwIfAborted();
+        const table = TABLES[part];
+        const version = await db.transaction(async (tx) => {
+          const [last] = await tx
+            .select({ version: table.version })
+            .from(table)
+            .where(eq(table.meetingId, meetingId))
+            .orderBy(desc(table.version))
+            .limit(1);
+          const next = (last?.version ?? 0) + 1;
+          await write(tx, next);
+          return next;
+        });
+        await setPart(part, { status: 'completed', error: null, version });
+      } catch (error) {
+        // A timeout fails the job, to be tried again; anything else is this part's alone.
+        if (signal.aborted) throw error;
+        console.warn(`worker: ${meetingId} ${part} failed: ${(error as Error).message}`);
+        await setPart(part, { status: 'failed', error: (error as Error).message.slice(0, 1000) });
+      }
+    };
+    await Promise.all(PARTS.filter((p) => !only || p === only).map(run));
   };
 }

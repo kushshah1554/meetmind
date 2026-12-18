@@ -443,6 +443,66 @@ test('a transcript is private to its workspace, and naming a speaker renames the
   });
 });
 
+test('the newest version is shown, and one analysis part can be run again', async () => {
+  const me = await newUser('parts@example.com', '203.0.113.70');
+  const other = await newUser('parts2@example.com', '203.0.113.71');
+  const db = createDb(databaseUrl);
+  const [meeting, busy] = await db
+    .insert(meetings)
+    .values([
+      { workspaceId: me.workspaceId, title: 'Review', status: 'ready' },
+      { workspaceId: me.workspaceId, title: 'Still going', status: 'analyzing' },
+    ])
+    .returning();
+  const ids = { workspaceId: me.workspaceId, meetingId: meeting!.id };
+  const content = (tldr: string) => ({ tldr, topics: [], overview: '' });
+  await db.insert(summaries).values([
+    { ...ids, promptVersion: 'v1', version: 1, content: content('Old') },
+    { ...ids, promptVersion: 'v1', version: 2, content: content('New') },
+  ]);
+  await db.insert(processingJobs).values([
+    { ...ids, stage: 'summary', status: 'completed', version: 2 },
+    { ...ids, stage: 'actions', status: 'failed', error: 'secret host name' },
+  ]);
+  await db.$client.end();
+
+  const regenerate = (cookie: string, id: string, part: string) =>
+    app.inject({
+      method: 'POST',
+      url: `/meetings/${id}/parts/${part}/regenerate`,
+      headers: { cookie, origin: 'http://web.test' },
+    });
+  const read = await app.inject({
+    url: `/meetings/${meeting!.id}/transcript`,
+    headers: { cookie: me.cookie },
+  });
+  expect(read.json()).toMatchObject({
+    summary: { tldr: 'New' },
+    parts: [
+      { part: 'summary', status: 'completed' },
+      { part: 'actions', status: 'failed' },
+      { part: 'decisions', status: 'completed' },
+    ],
+  });
+  expect(read.body).not.toContain('secret');
+
+  expect((await regenerate(other.cookie, meeting!.id, 'actions')).statusCode).toBe(404);
+  expect((await regenerate(me.cookie, busy!.id, 'actions')).statusCode).toBe(409);
+  expect((await regenerate(me.cookie, meeting!.id, 'nonsense')).statusCode).toBe(400);
+  expect((await regenerate(me.cookie, meeting!.id, 'actions')).statusCode).toBe(202);
+  expect((await regenerate(me.cookie, meeting!.id, 'actions')).statusCode).toBe(409); // running
+
+  const queue = new Queue('analyze', { connection: { url: redisUrl } });
+  const jobs = await queue.getJobs(['waiting', 'delayed', 'active']);
+  await queue.close();
+  expect(jobs.map((j) => j.data)).toEqual([{ ...ids, part: 'actions' }]);
+  const after = await app.inject({
+    url: `/meetings/${meeting!.id}/transcript`,
+    headers: { cookie: me.cookie },
+  });
+  expect(after.json().parts).toContainEqual({ part: 'actions', status: 'waiting' });
+});
+
 test('progress streams as it changes, and audio is private to its workspace', async () => {
   const me = await newUser('live@example.com', '203.0.113.60');
   const other = await newUser('live2@example.com', '203.0.113.61');
