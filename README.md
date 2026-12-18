@@ -17,8 +17,9 @@ Working now:
 - Background processing with retries and live progress
 - Transcripts from a local Whisper model or Groq, with optional speaker labels
 - A meeting page with an audio player, waveform and clickable transcript
+- A summary per meeting (TL;DR, topics linked to the audio, overview), written chunk by chunk and then combined
 
-Next: summaries and action items, then search and Q&A. See the [product requirements](docs/PRD.md).
+Next: action items and decisions, then search and Q&A. See the [product requirements](docs/PRD.md).
 
 ## Quickstart
 

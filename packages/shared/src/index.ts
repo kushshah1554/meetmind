@@ -76,6 +76,13 @@ export const transcriptViewSchema = z.object({
   status: z.enum(MEETING_STATUSES),
   /** Why there are no speaker labels, when labelling was tried and failed. */
   speakersFailed: z.boolean(),
+  summary: z
+    .object({
+      tldr: z.string(),
+      topics: z.array(z.object({ title: z.string(), timeMs: z.number() })),
+      overview: z.string(),
+    })
+    .nullable(),
   speakers: z.array(z.object({ id: z.string(), label: z.string(), name: z.string().nullable() })),
   segments: z.array(
     z.object({

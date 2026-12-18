@@ -108,7 +108,8 @@ export function ollamaAdapter(url: string, model: string): Adapter {
           // A schema already stops it, and models that cannot reason refuse `true`.
           think: !jsonSchema && /qwen3|deepseek-r1/.test(model),
           format: jsonSchema,
-          options: { temperature, num_ctx: OLLAMA_CONTEXT },
+          // num_predict stops a small model that loops: it once wrote 3,400 tokens for 500.
+          options: { temperature, num_ctx: OLLAMA_CONTEXT, num_predict: 2000 },
         },
         signal,
       );

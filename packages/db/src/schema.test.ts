@@ -55,9 +55,13 @@ test('workspace isolation and cascades', { skip: !url && 'DATABASE_URL not set' 
         success: true,
       })
       .returning();
-    await db
-      .insert(s.summaries)
-      .values({ workspaceId, meetingId, content: 'c', llmCallId: call!.id });
+    await db.insert(s.summaries).values({
+      workspaceId,
+      meetingId,
+      promptVersion: 'v',
+      content: { tldr: 't', topics: [], overview: '' },
+      llmCallId: call!.id,
+    });
 
     const violates = (query: PromiseLike<unknown>) =>
       assert.rejects(

@@ -237,14 +237,21 @@ export const llmCalls = pgTable(
   ],
 );
 
+export type SummaryContent = {
+  tldr: string;
+  topics: { title: string; timeMs: number }[];
+  overview: string;
+};
+
 export const summaries = pgTable(
   'summaries',
   {
     id: id(),
     workspaceId: workspaceId(),
     meetingId: uuid().notNull(),
-    llmCallId: uuid(),
-    content: text().notNull(),
+    llmCallId: uuid(), // the call that wrote the final text
+    promptVersion: text().notNull(), // every prompt that went into it
+    content: jsonb().$type<SummaryContent>().notNull(),
     createdAt: createdAt(),
   },
   (t) => [
@@ -253,7 +260,7 @@ export const summaries = pgTable(
       columns: [t.llmCallId, t.workspaceId],
       foreignColumns: [llmCalls.id, llmCalls.workspaceId],
     }),
-    index().on(t.meetingId),
+    unique().on(t.meetingId), // running it again replaces it
     index().on(t.llmCallId),
     index().on(t.workspaceId, t.createdAt),
   ],

@@ -7,6 +7,7 @@ import {
   meetings,
   processingJobs,
   speakers,
+  summaries,
   transcriptSegments,
 } from '@meetmind/db';
 import { loadEnv } from '@meetmind/shared/env';
@@ -385,6 +386,11 @@ test('a transcript is private to its workspace, and naming a speaker renames the
   await db
     .insert(transcriptSegments)
     .values({ ...ids, speakerId: speaker!.id, startMs: 0, endMs: 900, text: 'Hi.' });
+  await db.insert(summaries).values({
+    ...ids,
+    promptVersion: 'v1',
+    content: { tldr: 'Quick sync.', topics: [{ title: 'Hello', timeMs: 0 }], overview: 'Hi.' },
+  });
   await db.$client.end();
 
   const url = `/meetings/${meeting!.id}`;
@@ -404,6 +410,7 @@ test('a transcript is private to its workspace, and naming a speaker renames the
   expect((await read(me.cookie)).json()).toMatchObject({
     title: 'Standup',
     speakersFailed: false,
+    summary: { tldr: 'Quick sync.', topics: [{ title: 'Hello', timeMs: 0 }] },
     speakers: [{ label: 'SPEAKER_00', name: 'Priya' }],
     segments: [{ text: 'Hi.', speakerId: speaker!.id }],
   });

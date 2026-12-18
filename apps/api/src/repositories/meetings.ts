@@ -7,6 +7,7 @@ import {
   meetings,
   processingJobs,
   speakers,
+  summaries,
   transcriptSegments,
   type createDb,
 } from '@meetmind/db';
@@ -50,7 +51,7 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
       .from(meetings)
       .where(and(eq(meetings.id, meetingId), eq(meetings.workspaceId, workspaceId)));
     if (!meeting) return;
-    const [segments, known, jobs] = await Promise.all([
+    const [segments, known, jobs, [summary]] = await Promise.all([
       db
         .select()
         .from(transcriptSegments)
@@ -62,12 +63,14 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
         .where(eq(speakers.meetingId, meetingId))
         .orderBy(asc(speakers.label)),
       db.select().from(processingJobs).where(eq(processingJobs.meetingId, meetingId)),
+      db.select().from(summaries).where(eq(summaries.meetingId, meetingId)),
     ]);
     // A speaker left over from an earlier run has no lines and is not shown.
     const heard = new Set(segments.map((s) => s.speakerId));
     return {
       title: meeting.title,
       status: meeting.status,
+      summary: summary?.content ?? null,
       speakersFailed: jobs.some((j) => j.stage === 'diarize' && j.status === 'failed'),
       speakers: known
         .filter((s) => heard.has(s.id))

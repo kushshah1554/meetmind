@@ -61,6 +61,13 @@ export default function MeetingPage() {
   const player = useRef<HTMLAudioElement>(null);
   const [playingId, setPlayingId] = useState<string>();
 
+  function seek(ms: number) {
+    if (!player.current) return;
+    // A hair past the start, so rounding cannot highlight the line before.
+    player.current.currentTime = (ms + 1) / 1000;
+    void player.current.play();
+  }
+
   const rename = useMutation({
     mutationFn: async ({ speakerId, name }: { speakerId: string; name: string }) => {
       const response = await fetch(
@@ -97,6 +104,30 @@ export default function MeetingPage() {
         <p className="mb-4 text-sm text-muted-foreground">
           Speakers could not be identified, so the transcript has no names.
         </p>
+      )}
+      {data.summary && (
+        <section aria-label="Summary" className="mb-6 space-y-3">
+          <p className="text-lg">{data.summary.tldr}</p>
+          {data.summary.topics.length > 0 && (
+            <ul className="space-y-1 text-sm">
+              {data.summary.topics.map((topic) => (
+                <li key={`${topic.timeMs}${topic.title}`}>
+                  <button
+                    type="button"
+                    className="hover:underline"
+                    onClick={() => seek(topic.timeMs)}
+                  >
+                    <span className="mr-3 text-muted-foreground">{clock(topic.timeMs)}</span>
+                    {topic.title}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="whitespace-pre-line text-sm text-muted-foreground">
+            {data.summary.overview}
+          </p>
+        </section>
       )}
       {data.speakers.length > 0 && (
         <section aria-label="Speakers" className="mb-6 space-y-2">
@@ -142,12 +173,7 @@ export default function MeetingPage() {
                   'flex w-full gap-3 rounded-md px-2 py-1 text-left hover:bg-muted',
                   segment.id === playingId && 'bg-accent',
                 )}
-                onClick={() => {
-                  if (!player.current) return;
-                  // A hair past the start, so rounding cannot highlight the line before.
-                  player.current.currentTime = (segment.startMs + 1) / 1000;
-                  void player.current.play();
-                }}
+                onClick={() => seek(segment.startMs)}
               >
                 <span className="w-16 shrink-0 text-sm text-muted-foreground">
                   {clock(segment.startMs)}

@@ -17,6 +17,8 @@ export function StageStepper({ status, stages }: MeetingProgress) {
           : !done('transcribe')
             ? 2
             : 3;
+  const analyzing =
+    stage('analyze')?.progress != null ? `Analyzing ${stage('analyze')!.progress}%` : 'Analyzing';
   const transcribing =
     stage('diarize')?.status === 'active'
       ? 'Identifying speakers'
@@ -39,7 +41,7 @@ export function StageStepper({ status, stages }: MeetingProgress) {
             )}
           >
             {i < current && '✓ '}
-            {i === 2 && current === 2 ? transcribing : label}
+            {i === 2 && current === 2 ? transcribing : i === 3 && current === 3 ? analyzing : label}
           </li>
         ))}
       </ol>

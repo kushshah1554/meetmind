@@ -4,6 +4,8 @@ import { createDb } from '@meetmind/db';
 import { loadEnv } from '@meetmind/shared/env';
 import { PROGRESS_CHANNEL, STAGES, type Stage } from '@meetmind/shared/queue';
 import { Redis } from 'ioredis';
+import { analyzeStage } from './analyze.js';
+import { llmFromEnv } from './llm.js';
 import { mediaStage } from './media.js';
 import { type Handler, startWorkers } from './processing.js';
 import { groqProvider, localDiarizer, localProvider } from './providers.js';
@@ -29,7 +31,7 @@ const notify = (meetingId: string) =>
     .publish(PROGRESS_CHANNEL, meetingId)
     .catch((err) => console.error('worker: could not publish progress', err.message));
 
-// Dummy stages until the real ones arrive (analyze and embed).
+// Dummy stage until the real one arrives (embed).
 const dummy =
   (stage: Stage): Handler =>
   async ({ meetingId }, signal) => {
@@ -51,6 +53,7 @@ const workers = startWorkers({
   handlers: {
     ...(Object.fromEntries(STAGES.map((s) => [s, dummy(s)])) as Record<Stage, Handler>),
     media: mediaStage({ db, s3, bucket: env.S3_BUCKET }),
+    analyze: analyzeStage({ db, llm: llmFromEnv(env, db), notify }),
     transcribe: transcribeStage({
       db,
       provider,
