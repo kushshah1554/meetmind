@@ -443,6 +443,101 @@ test('a transcript is private to its workspace, and naming a speaker renames the
   });
 });
 
+test('action items can be corrected and deleted, and the meeting exported', async () => {
+  const me = await newUser('edit@example.com', '203.0.113.80');
+  const other = await newUser('edit2@example.com', '203.0.113.81');
+  const db = createDb(databaseUrl);
+  const [meeting] = await db
+    .insert(meetings)
+    .values({ workspaceId: me.workspaceId, title: 'Q4 plan: "budget"', status: 'ready' })
+    .returning();
+  const ids = { workspaceId: me.workspaceId, meetingId: meeting!.id };
+  const [priya] = await db
+    .insert(speakers)
+    .values({ ...ids, label: 'SPEAKER_00', displayName: 'Priya' })
+    .returning();
+  await db
+    .insert(transcriptSegments)
+    .values({ ...ids, speakerId: priya!.id, startMs: 3_723_000, endMs: 3_725_000, text: 'Hi.' });
+  await db.insert(summaries).values({
+    ...ids,
+    promptVersion: 'v1',
+    content: { tldr: 'Quick sync.', topics: [{ title: 'Budget', timeMs: 5000 }], overview: '' },
+  });
+  const [item, gone] = await db
+    .insert(actionItems)
+    .values([
+      { ...ids, task: 'Send deck', ownerName: 'Lee', verified: true, sourceMs: 5000 },
+      { ...ids, task: 'Book room', verified: true },
+    ])
+    .returning();
+  await db.$client.end();
+
+  const url = `/meetings/${meeting!.id}/action-items/${item!.id}`;
+  const send = (cookie: string, method: 'PATCH' | 'DELETE', path: string, payload?: object) =>
+    app.inject({ method, url: path, headers: { cookie, origin: 'http://web.test' }, payload });
+  const items = async () =>
+    (
+      await app.inject({
+        url: `/meetings/${meeting!.id}/transcript`,
+        headers: { cookie: me.cookie },
+      })
+    ).json().actionItems;
+
+  expect((await send(other.cookie, 'PATCH', url, { status: 'done' })).statusCode).toBe(404);
+  expect((await send(me.cookie, 'PATCH', url, { dueDate: 'Friday' })).statusCode).toBe(400);
+  expect((await send(me.cookie, 'PATCH', url, { task: ' ' })).statusCode).toBe(400);
+  expect(
+    (
+      await send(me.cookie, 'PATCH', url, {
+        task: 'Send the deck',
+        owner: 'priya', // a speaker, whatever the case
+        dueDate: '2026-12-21',
+        status: 'done',
+      })
+    ).statusCode,
+  ).toBe(204);
+  expect((await items())[0]).toMatchObject({
+    task: 'Send the deck',
+    ownerSpeakerId: priya!.id,
+    ownerName: null,
+    dueDate: '2026-12-21',
+    status: 'done',
+  });
+  await send(me.cookie, 'PATCH', url, { owner: 'Sam', dueDate: null });
+  expect((await items())[0]).toMatchObject({
+    ownerSpeakerId: null,
+    ownerName: 'Sam',
+    dueDate: null,
+  });
+  await send(me.cookie, 'PATCH', url, { owner: '' });
+  expect((await items())[0]).toMatchObject({ ownerSpeakerId: null, ownerName: null });
+
+  const exported = await app.inject({
+    url: `/meetings/${meeting!.id}/export`,
+    headers: { cookie: me.cookie },
+  });
+  expect(exported.headers['content-type']).toContain('text/markdown');
+  expect(exported.headers['content-disposition']).toContain("filename*=UTF-8''Q4-plan-budget.md");
+  expect(exported.body).toContain('# Q4 plan: "budget"');
+  expect(exported.body).toContain('AI-generated, may contain errors');
+  expect(exported.body).toContain('- [x] Send the deck [0:05]');
+  expect(exported.body).toContain('[1:02:03] **Priya:** Hi.');
+  expect(
+    (
+      await app.inject({
+        url: `/meetings/${meeting!.id}/export`,
+        headers: { cookie: other.cookie },
+      })
+    ).statusCode,
+  ).toBe(404);
+
+  expect((await send(other.cookie, 'DELETE', url)).statusCode).toBe(404);
+  expect((await send(me.cookie, 'DELETE', url)).statusCode).toBe(204);
+  expect((await send(me.cookie, 'DELETE', url)).statusCode).toBe(404);
+  expect((await items()).map((i: { id: string }) => i.id)).toEqual([gone!.id]);
+});
+
 test('the newest version is shown, and one analysis part can be run again', async () => {
   const me = await newUser('parts@example.com', '203.0.113.70');
   const other = await newUser('parts2@example.com', '203.0.113.71');

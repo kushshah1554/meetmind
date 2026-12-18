@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { actionsSchema, ground, type Item, mergeItems } from './actions.js';
+import { actionsSchema, fixDue, ground, type Item, mergeItems } from './actions.js';
 import type { Spoken } from './chunking.js';
 import { locate } from './grounding.js';
 
@@ -33,6 +33,7 @@ test('a quote in the transcript verifies the item and moves it to where it was s
     ],
     lines,
     ['Priya', 'Sam'],
+    '2026-12-18',
   );
   expect(items.map((i) => [i.verified, i.owner, i.timeMs])).toEqual([
     [true, 'Priya', 10_000],
@@ -121,4 +122,15 @@ test('the same commitment found twice is one item, and keeps what each knew', as
     embed,
   );
   expect(far).toHaveLength(2);
+});
+
+test('a deadline must agree with the weekday or "tomorrow" in the quote', () => {
+  // The meeting was on Friday 2026-12-18.
+  const fix = (due: string | null, quote: string) => fixDue(due, quote, '2026-12-18');
+  expect(fix('2026-12-22', 'I can start working next Monday.')).toBe('2026-12-21'); // was a Tuesday
+  expect(fix('2026-12-21', 'I can start working next Monday.')).toBe('2026-12-21');
+  expect(fix('2026-12-25', 'by Friday')).toBe('2026-12-25'); // right weekday: kept
+  expect(fix('2026-12-20', 'Ill send it tomorrow')).toBe('2026-12-19');
+  expect(fix('2026-12-30', 'by the end of the month')).toBe('2026-12-30'); // nothing to check against
+  expect(fix(null, 'next Monday')).toBeNull();
 });

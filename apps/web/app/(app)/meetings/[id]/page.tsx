@@ -9,41 +9,15 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import { ActionList } from '@/components/action-list';
 import { AudioPlayer } from '@/components/audio-player';
 import { EmptyState } from '@/components/empty-state';
+import { clock, Evidence } from '@/components/evidence';
 import { StageStepper } from '@/components/stage-stepper';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { apiGet } from '@/lib/api';
 import { cn } from '@/lib/utils';
-
-// 3723000 -> "1:02:03"
-const clock = (ms: number) =>
-  new Date(ms)
-    .toISOString()
-    .slice(11, 19)
-    .replace(/^00:0?|^0/, '');
-
-/** The quote an item came from, with its time as a link into the audio. */
-function Evidence({
-  item,
-  seek,
-}: {
-  item: { timeMs: number | null; quote: string | null };
-  seek: (ms: number) => void;
-}) {
-  if (!item.quote) return null;
-  return (
-    <p className="text-muted-foreground">
-      {item.timeMs !== null && (
-        <button type="button" className="mr-2 hover:underline" onClick={() => seek(item.timeMs!)}>
-          {clock(item.timeMs)}
-        </button>
-      )}
-      “{item.quote}”
-    </p>
-  );
-}
 
 const PART_TITLES = {
   summary: 'Summary',
@@ -51,8 +25,17 @@ const PART_TITLES = {
   decisions: 'Decisions',
 };
 
+const TABS = [
+  ['summary', 'Summary'],
+  ['actions', 'Action items'],
+  ['decisions', 'Decisions'],
+  ['transcript', 'Transcript'],
+] as const;
+type Tab = (typeof TABS)[number][0];
+
 export default function MeetingPage() {
   const { id } = useParams<{ id: string }>();
+  const [tab, setTab] = useState<Tab>('summary');
   const client = useQueryClient();
   const queryKey = ['transcript', id];
   const { data, isPending, isError } = useQuery({
@@ -133,7 +116,16 @@ export default function MeetingPage() {
 
   return (
     <>
-      <h1 className="mb-4 text-2xl font-semibold">{data.title}</h1>
+      <div className="mb-4 flex items-center justify-between gap-4">
+        <h1 className="text-2xl font-semibold">{data.title}</h1>
+        <a
+          href={`/api/meetings/${encodeURIComponent(id)}/export`}
+          download
+          className={buttonVariants({ variant: 'outline' })}
+        >
+          Export Markdown
+        </a>
+      </div>
       {progress && <StageStepper {...progress} />}
       {audio.data && (
         <div className="sticky top-0 z-10 mb-6 bg-background py-2">
@@ -179,135 +171,163 @@ export default function MeetingPage() {
           )}
         </section>
       )}
-      {data.summary && (
-        <section aria-label="Summary" className="mb-6 space-y-3">
-          <p className="text-lg">{data.summary.tldr}</p>
-          {data.summary.topics.length > 0 && (
-            <ul className="space-y-1 text-sm">
-              {data.summary.topics.map((topic) => (
-                <li key={`${topic.timeMs}${topic.title}`}>
-                  <button
-                    type="button"
-                    className="hover:underline"
-                    onClick={() => seek(topic.timeMs)}
-                  >
-                    <span className="mr-3 text-muted-foreground">{clock(topic.timeMs)}</span>
-                    {topic.title}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="whitespace-pre-line text-sm text-muted-foreground">
-            {data.summary.overview}
+      <div role="tablist" aria-label="Meeting" className="mb-4 flex gap-1 border-b">
+        {TABS.map(([key, label]) => {
+          const count =
+            key === 'actions'
+              ? data.actionItems.length
+              : key === 'decisions'
+                ? data.decisions.length
+                : 0;
+          return (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              id={`tab-${key}`}
+              aria-selected={tab === key}
+              aria-controls="tab-panel"
+              className={cn(
+                '-mb-px border-b-2 px-3 py-2 text-sm',
+                tab === key
+                  ? 'border-primary font-semibold'
+                  : 'border-transparent text-muted-foreground',
+              )}
+              onClick={() => setTab(key)}
+            >
+              {label}
+              {count > 0 && ` (${count})`}
+            </button>
+          );
+        })}
+      </div>
+      <div role="tabpanel" id="tab-panel" aria-labelledby={`tab-${tab}`}>
+        {tab !== 'transcript' && (
+          <p className="mb-4 text-xs text-muted-foreground">
+            AI-generated, may contain errors. Click a time to hear it.
           </p>
-        </section>
-      )}
-      {data.actionItems.length > 0 && (
-        <section aria-label="Action items" className="mb-6 space-y-2">
-          <h2 className="font-semibold">Action items</h2>
-          <ul className="space-y-2 text-sm">
-            {data.actionItems.map((item) => {
-              const owner = item.ownerSpeakerId ? names.get(item.ownerSpeakerId) : item.ownerName;
-              return (
-                <li key={item.id} className="rounded-md border px-3 py-2">
-                  <p>
-                    <strong>{item.task}</strong>
-                    <span className="ml-2 text-muted-foreground">
-                      {[owner ?? 'No owner', item.dueDate && `due ${item.dueDate}`, item.priority]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
-                  </p>
-                  <Evidence item={item} seek={seek} />
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
-      {(['decision', 'open_question'] as const).map((kind) => {
-        const rows = data.decisions.filter((d) => d.kind === kind);
-        const title = kind === 'decision' ? 'Decisions' : 'Open questions';
-        return (
-          rows.length > 0 && (
-            <section key={kind} aria-label={title} className="mb-6 space-y-2">
-              <h2 className="font-semibold">{title}</h2>
-              <ul className="space-y-2 text-sm">
-                {rows.map((d) => (
-                  <li key={d.id} className="rounded-md border px-3 py-2">
-                    <p>
-                      <strong>{d.text}</strong>
-                      {d.decidedBy && (
-                        <span className="ml-2 text-muted-foreground">{d.decidedBy}</span>
-                      )}
-                    </p>
-                    <Evidence item={d} seek={seek} />
+        )}
+        {tab === 'summary' && !data.summary && (
+          <EmptyState title="No summary yet">It appears here once the analysis is done.</EmptyState>
+        )}
+        {tab === 'summary' && data.summary && (
+          <section aria-label="Summary" className="mb-6 space-y-3">
+            <p className="text-lg">{data.summary.tldr}</p>
+            {data.summary.topics.length > 0 && (
+              <ul className="space-y-1 text-sm">
+                {data.summary.topics.map((topic) => (
+                  <li key={`${topic.timeMs}${topic.title}`}>
+                    <button
+                      type="button"
+                      className="hover:underline"
+                      onClick={() => seek(topic.timeMs)}
+                    >
+                      <span className="mr-3 text-muted-foreground">{clock(topic.timeMs)}</span>
+                      {topic.title}
+                    </button>
                   </li>
                 ))}
               </ul>
-            </section>
-          )
-        );
-      })}
-      {data.speakers.length > 0 && (
-        <section aria-label="Speakers" className="mb-6 space-y-2">
-          {data.speakers.map((speaker) => (
-            <form
-              key={speaker.id}
-              className="flex items-center gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const name = String(new FormData(event.currentTarget).get('name'));
-                rename.mutate({ speakerId: speaker.id, name });
-              }}
-            >
-              <label htmlFor={speaker.id} className="w-28 text-sm">
-                {speaker.label}
-              </label>
-              <Input
-                id={speaker.id}
-                name="name"
-                maxLength={80}
-                placeholder="Name"
-                defaultValue={speaker.name ?? ''}
-                className="max-w-60"
-              />
-              <Button type="submit" variant="outline" disabled={rename.isPending}>
-                Save
-              </Button>
-            </form>
+            )}
+            <p className="whitespace-pre-line text-sm text-muted-foreground">
+              {data.summary.overview}
+            </p>
+          </section>
+        )}
+        {tab === 'actions' &&
+          (data.actionItems.length === 0 ? (
+            <EmptyState title="No action items">Nobody committed to anything clear.</EmptyState>
+          ) : (
+            <ActionList meetingId={id} items={data.actionItems} names={names} seek={seek} />
           ))}
-          {rename.isError && <p role="alert">Could not save that name.</p>}
-        </section>
-      )}
-      {data.segments.length === 0 ? (
-        <EmptyState title="No transcript yet">It appears here once it is written.</EmptyState>
-      ) : (
-        <ol className="space-y-1">
-          {data.segments.map((segment) => (
-            <li key={segment.id}>
-              <button
-                type="button"
-                aria-current={segment.id === playingId ? 'true' : undefined}
-                className={cn(
-                  'flex w-full gap-3 rounded-md px-2 py-1 text-left hover:bg-muted',
-                  segment.id === playingId && 'bg-accent',
-                )}
-                onClick={() => seek(segment.startMs)}
+        {tab === 'decisions' && data.decisions.length === 0 && (
+          <EmptyState title="No decisions or open questions">Nothing clear was settled.</EmptyState>
+        )}
+        {tab === 'decisions' &&
+          (['decision', 'open_question'] as const).map((kind) => {
+            const rows = data.decisions.filter((d) => d.kind === kind);
+            const title = kind === 'decision' ? 'Decisions' : 'Open questions';
+            return (
+              rows.length > 0 && (
+                <section key={kind} aria-label={title} className="mb-6 space-y-2">
+                  <h2 className="font-semibold">{title}</h2>
+                  <ul className="space-y-2 text-sm">
+                    {rows.map((d) => (
+                      <li key={d.id} className="rounded-md border px-3 py-2">
+                        <p>
+                          <strong>{d.text}</strong>
+                          {d.decidedBy && (
+                            <span className="ml-2 text-muted-foreground">{d.decidedBy}</span>
+                          )}
+                        </p>
+                        <Evidence item={d} seek={seek} />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )
+            );
+          })}
+        {tab === 'transcript' && data.speakers.length > 0 && (
+          <section aria-label="Speakers" className="mb-6 space-y-2">
+            {data.speakers.map((speaker) => (
+              <form
+                key={speaker.id}
+                className="flex items-center gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const name = String(new FormData(event.currentTarget).get('name'));
+                  rename.mutate({ speakerId: speaker.id, name });
+                }}
               >
-                <span className="w-16 shrink-0 text-sm text-muted-foreground">
-                  {clock(segment.startMs)}
-                </span>
-                <span>
-                  {segment.speakerId && <strong>{names.get(segment.speakerId)}: </strong>}
-                  {segment.text}
-                </span>
-              </button>
-            </li>
+                <label htmlFor={speaker.id} className="w-28 text-sm">
+                  {speaker.label}
+                </label>
+                <Input
+                  id={speaker.id}
+                  name="name"
+                  maxLength={80}
+                  placeholder="Name"
+                  defaultValue={speaker.name ?? ''}
+                  className="max-w-60"
+                />
+                <Button type="submit" variant="outline" disabled={rename.isPending}>
+                  Save
+                </Button>
+              </form>
+            ))}
+            {rename.isError && <p role="alert">Could not save that name.</p>}
+          </section>
+        )}
+        {tab === 'transcript' &&
+          (data.segments.length === 0 ? (
+            <EmptyState title="No transcript yet">It appears here once it is written.</EmptyState>
+          ) : (
+            <ol className="space-y-1">
+              {data.segments.map((segment) => (
+                <li key={segment.id}>
+                  <button
+                    type="button"
+                    aria-current={segment.id === playingId ? 'true' : undefined}
+                    className={cn(
+                      'flex w-full gap-3 rounded-md px-2 py-1 text-left hover:bg-muted',
+                      segment.id === playingId && 'bg-accent',
+                    )}
+                    onClick={() => seek(segment.startMs)}
+                  >
+                    <span className="w-16 shrink-0 text-sm text-muted-foreground">
+                      {clock(segment.startMs)}
+                    </span>
+                    <span>
+                      {segment.speakerId && <strong>{names.get(segment.speakerId)}: </strong>}
+                      {segment.text}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ol>
           ))}
-        </ol>
-      )}
+      </div>
     </>
   );
 }

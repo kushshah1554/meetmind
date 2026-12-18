@@ -14,7 +14,8 @@ import {
   transcriptSegments,
   type createDb,
 } from '@meetmind/db';
-import type { MeetingStatus } from '@meetmind/shared';
+import type { editActionItemSchema, MeetingStatus } from '@meetmind/shared';
+import type { z } from 'zod';
 import { PARTS, type Part, STAGES, type StageData } from '@meetmind/shared/queue';
 
 type NewUpload = {
@@ -27,6 +28,14 @@ type NewUpload = {
   size: number;
   uploadId: string | null;
 };
+
+type ItemIds = { meetingId: string; itemId: string; workspaceId: string };
+const itemOf = (ids: ItemIds) =>
+  and(
+    eq(actionItems.id, ids.itemId),
+    eq(actionItems.meetingId, ids.meetingId),
+    eq(actionItems.workspaceId, ids.workspaceId),
+  );
 
 export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
   // shortcut: newest 100, no pagination; add a cursor when a workspace can have more.
@@ -111,6 +120,7 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
           ownerName: i.ownerName,
           dueDate: i.dueDate,
           priority: i.priority,
+          status: i.status,
           timeMs: i.sourceMs,
           quote: i.evidenceQuote,
         })),
@@ -137,6 +147,38 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
         job ? [{ stage: job.stage, status: job.status, progress: job.progress }] : [],
       ),
     };
+  },
+
+  /** Applies a person's corrections. False if the workspace has no such item in that meeting. */
+  async editActionItem(ids: ItemIds, patch: z.infer<typeof editActionItemSchema>) {
+    const set: Partial<typeof actionItems.$inferInsert> = {};
+    if (patch.task !== undefined) set.task = patch.task;
+    if (patch.dueDate !== undefined) set.dueDate = patch.dueDate;
+    if (patch.status !== undefined) set.status = patch.status;
+    if (patch.owner !== undefined) {
+      // A name that is a speaker's links to that speaker, so renaming them follows along.
+      const name = patch.owner?.toLowerCase();
+      const known = name
+        ? (await db.select().from(speakers).where(eq(speakers.meetingId, ids.meetingId))).find(
+            (s) => s.label.toLowerCase() === name || s.displayName?.toLowerCase() === name,
+          )
+        : undefined;
+      set.ownerSpeakerId = known?.id ?? null;
+      set.ownerName = known ? null : patch.owner || null;
+    }
+    // Nothing to change still has to say whether the item exists.
+    const found = Object.keys(set).length
+      ? db.update(actionItems).set(set).where(itemOf(ids))
+      : undefined;
+    const rows = found
+      ? await found.returning({ id: actionItems.id })
+      : await db.select({ id: actionItems.id }).from(actionItems).where(itemOf(ids));
+    return rows.length > 0;
+  },
+
+  async deleteActionItem(ids: ItemIds) {
+    const gone = await db.delete(actionItems).where(itemOf(ids)).returning({ id: actionItems.id });
+    return gone.length > 0;
   },
 
   /** The storage key of the processed audio, once there is one. */

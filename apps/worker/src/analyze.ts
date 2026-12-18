@@ -254,7 +254,7 @@ export function analyzeStage(deps: {
           return data.items;
         },
         (chunk) => when + chunk.text,
-        (items, chunk) => found.push(...ground(items, chunk.lines, speakerNames)),
+        (items, chunk) => found.push(...ground(items, chunk.lines, speakerNames, when)),
       );
       // Items the transcript does not back up are kept, flagged unverified and not shown,
       // so the share the check removes can be counted later.

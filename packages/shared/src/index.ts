@@ -109,6 +109,7 @@ export const transcriptViewSchema = z.object({
       ownerName: z.string().nullable(),
       dueDate: z.string().nullable(),
       priority: z.string().nullable(),
+      status: z.enum(['open', 'done']),
       timeMs: z.number().nullable(),
       quote: z.string().nullable(),
     }),
@@ -130,6 +131,15 @@ export const transcriptViewSchema = z.object({
       speakerId: z.string().nullable(),
     }),
   ),
+});
+
+/** What a person may correct on an action item. An empty owner clears it. */
+export const editActionItemSchema = z.object({
+  task: z.string().trim().min(1).max(500).optional(),
+  /** A speaker's name or label, or any other name. */
+  owner: z.string().trim().max(80).nullable().optional(),
+  dueDate: z.iso.date().nullable().optional(),
+  status: z.enum(['open', 'done']).optional(),
 });
 
 /** An empty name goes back to the label. */

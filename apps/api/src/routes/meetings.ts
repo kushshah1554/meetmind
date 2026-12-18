@@ -1,6 +1,7 @@
 import {
   createdMeetingSchema,
   createMeetingSchema,
+  editActionItemSchema,
   meetingAudioSchema,
   meetingListSchema,
   renameSpeakerSchema,
@@ -17,6 +18,7 @@ import { httpError, problemSchema } from '../problem.js';
 import type { MeetingRepository } from '../repositories/meetings.js';
 import type { WorkspaceRepository } from '../repositories/workspaces.js';
 import { requireAuth } from '../require-auth.js';
+import { meetingMarkdown } from '../services/export.js';
 import type { PlaybackService } from '../services/playback.js';
 import type { ProgressFeed } from '../services/progress.js';
 import type { UploadService } from '../services/uploads.js';
@@ -228,6 +230,69 @@ export const meetingRoutes: FastifyPluginAsyncZod<{
         throw httpError(404, 'No such speaker');
       }
       return reply.code(204).send(null);
+    },
+  );
+
+  const itemParams = params.extend({ itemId: z.uuid() });
+  app.patch(
+    '/meetings/:id/action-items/:itemId',
+    {
+      preHandler: writer,
+      schema: {
+        tags: ['meetings'],
+        summary: 'Correct an action item: its text, owner, deadline or whether it is done',
+        params: itemParams,
+        body: editActionItemSchema,
+        response: { 204: z.null() },
+      },
+    },
+    async (request, reply) => {
+      const { id: meetingId, itemId } = request.params;
+      const ids = { meetingId, itemId, workspaceId: request.workspaceId };
+      if (!(await meetings.editActionItem(ids, request.body))) {
+        throw httpError(404, 'No such action item');
+      }
+      return reply.code(204).send(null);
+    },
+  );
+
+  app.delete(
+    '/meetings/:id/action-items/:itemId',
+    {
+      preHandler: writer,
+      schema: {
+        tags: ['meetings'],
+        summary: 'Delete an action item',
+        params: itemParams,
+        response: { 204: z.null() },
+      },
+    },
+    async (request, reply) => {
+      const { id: meetingId, itemId } = request.params;
+      const ids = { meetingId, itemId, workspaceId: request.workspaceId };
+      if (!(await meetings.deleteActionItem(ids))) throw httpError(404, 'No such action item');
+      return reply.code(204).send(null);
+    },
+  );
+
+  app.get(
+    '/meetings/:id/export',
+    {
+      preHandler: requireAuth(auth, workspaces),
+      schema: { tags: ['meetings'], summary: 'The meeting as a Markdown file', params },
+    },
+    async (request, reply) => {
+      const found = await meetings.transcript(request.params.id, request.workspaceId);
+      if (!found) throw httpError(404, 'No such meeting');
+      // Letters and digits only, so the title cannot break out of the header.
+      const file = found.title.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'meeting';
+      return reply
+        .type('text/markdown; charset=utf-8')
+        .header(
+          'content-disposition',
+          `attachment; filename*=UTF-8''${encodeURIComponent(file)}.md`,
+        )
+        .send(meetingMarkdown(found));
     },
   );
 

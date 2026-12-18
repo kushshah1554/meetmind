@@ -34,12 +34,41 @@ type Extracted = z.infer<ReturnType<typeof actionsSchema>>['items'][number];
 
 export type Item = Omit<Extracted, 'time'> & { timeMs: number; verified: boolean };
 
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const DAY_MS = 86_400_000;
+const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/**
+ * Small models get calendar sums wrong ("next Monday" came out as a Tuesday). When the
+ * quote names a weekday or says tomorrow, the date has to agree with it, or it is redone
+ * here: a weekday is its next occurrence after the meeting date.
+ * shortcut: other phrasings ("end of month", "in two weeks") are left as the model wrote them.
+ */
+export function fixDue(due: string | null, quote: string, meetingDate: string) {
+  if (!due) return due;
+  const words = squash(quote).split(' ');
+  const base = Date.parse(meetingDate);
+  const weekday = WEEKDAYS.findIndex((d) => words.includes(d));
+  if (weekday >= 0) {
+    if (new Date(Date.parse(due)).getUTCDay() === weekday) return due;
+    const ahead = ((weekday - new Date(base).getUTCDay() + 6) % 7) + 1;
+    return iso(base + ahead * DAY_MS);
+  }
+  if (words.includes('tomorrow') && due !== iso(base + DAY_MS)) return iso(base + DAY_MS);
+  return due;
+}
+
 /**
  * Checks each item against the transcript. A quote found there makes the item `verified`
  * and moves its time to where the quote was said; one that is not found marks it
  * unverified (the model made it up). An owner nobody in this part is called is cleared.
  */
-export function ground(items: Extracted[], lines: Spoken[], speakerNames: string[]) {
+export function ground(
+  items: Extracted[],
+  lines: Spoken[],
+  speakerNames: string[],
+  meetingDate: string,
+) {
   const said = ` ${squash(lines.map((l) => l.text).join(' '))} `;
   const known = new Set(speakerNames.map(squash));
   return items.map(({ time, ...item }): Item => {
@@ -49,6 +78,7 @@ export function ground(items: Extracted[], lines: Spoken[], speakerNames: string
     const named = owner && (known.has(owner) || said.includes(` ${owner} `));
     return {
       ...item,
+      dueDate: fixDue(item.dueDate, item.quote, meetingDate),
       owner: named ? item.owner : null,
       timeMs: found ?? claimed,
       verified: found !== null,

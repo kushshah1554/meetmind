@@ -24,6 +24,9 @@ Working now:
 - Summary, action items and decisions run side by side; one failing leaves the rest usable, and
   each can be retried or regenerated as a new version
 
+- Tabs for summary, action items, decisions and transcript; action items can be ticked off,
+  corrected and deleted; the meeting exports as Markdown
+
 Next: embeddings, then search and Q&A. See the [product requirements](docs/PRD.md).
 
 ## Quickstart
