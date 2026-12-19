@@ -16,11 +16,14 @@ export const searchRoutes: FastifyPluginAsyncZod<{
       preHandler: requireAuth(auth, workspaces),
       schema: {
         tags: ['search'],
-        summary: 'Keyword search across the meetings of the current workspace',
+        summary: 'Search the meetings of the current workspace by keywords, meaning or both',
         querystring: searchQuerySchema,
         response: { 200: searchResultsSchema },
       },
     },
-    async (request) => search.keyword(request.workspaceId, request.query),
+    async (request) =>
+      search.search(request.workspaceId, request.query, (err) =>
+        request.log.warn({ err }, 'searching by keywords only'),
+      ),
   );
 };

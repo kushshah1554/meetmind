@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { CreateBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import {
   createDb,
@@ -31,6 +33,18 @@ let databaseUrl: string;
 let redisUrl: string;
 let env: ReturnType<typeof loadEnv>;
 
+// Every query gets the same vector, so a test decides what is near by what it stores.
+const axis = (i: number) => Array.from({ length: 768 }, (_, j) => (i === j ? 1 : 0));
+let ollamaDown = false;
+const ollama = createServer((_request, response) => {
+  response.statusCode = ollamaDown ? 500 : 200;
+  response.end(JSON.stringify({ embeddings: [axis(0)] }));
+});
+const fakeOllama = async () => {
+  await new Promise<void>((resolve) => ollama.listen(0, '127.0.0.1', resolve));
+  return `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`;
+};
+
 beforeAll(async () => {
   const start = async (c: { start(): Promise<StartedTestContainer> }) => {
     const started = await c.start();
@@ -63,7 +77,7 @@ beforeAll(async () => {
     S3_BUCKET: 'test',
     S3_ACCESS_KEY_ID: 'test',
     S3_SECRET_ACCESS_KEY: 'test-secret',
-    OLLAMA_URL: 'http://unused',
+    OLLAMA_URL: await fakeOllama(),
     SMTP_URL: 'smtp://unused',
     WEB_ORIGIN: 'http://web.test',
     BETTER_AUTH_SECRET: 'test-secret-that-is-at-least-32-characters',
@@ -90,6 +104,7 @@ beforeAll(async () => {
 }, 180_000);
 
 afterAll(async () => {
+  ollama.close();
   await app?.close();
   await Promise.all(containers.map((c) => c.stop().catch(() => {})));
 });
@@ -571,7 +586,7 @@ test('search finds phrases and tokens, filtered and only in its own workspace', 
   await db.$client.end();
 
   const search = async (query: Record<string, string>, cookie = me.cookie) =>
-    app.inject({ url: '/search', query, headers: { cookie } });
+    app.inject({ url: '/search', query: { mode: 'keyword', ...query }, headers: { cookie } });
   const found = async (query: Record<string, string>) =>
     (await search(query)).json().items.map((i: { speakers: string[] }) => i.speakers[0]);
 
@@ -592,6 +607,57 @@ test('search finds phrases and tokens, filtered and only in its own workspace', 
   expect((await search({ q: 'office' }, other.cookie)).json().items).toEqual([]);
   expect((await search({ q: ' ' })).statusCode).toBe(400);
   expect((await app.inject({ url: '/search?q=office' })).statusCode).toBe(401);
+});
+
+test('hybrid search finds by meaning and by exact token', async () => {
+  const me = await newUser('hybrid@example.com', '203.0.113.95');
+  const db = createDb(databaseUrl);
+  const [meeting] = await db
+    .insert(meetings)
+    .values({ workspaceId: me.workspaceId, title: 'Money', status: 'ready' })
+    .returning();
+  const chunk = (text: string, embedding: number[]) => ({
+    workspaceId: me.workspaceId,
+    meetingId: meeting!.id,
+    kind: 'transcript' as const,
+    text,
+    embedding,
+    speakers: [],
+    meetingDate: '2026-03-01',
+    embeddingModel: 'nomic-embed-text',
+    startMs: 0,
+    endMs: 1,
+  });
+  await db
+    .insert(retrievalChunks)
+    .values([
+      chunk('We are worried about overspending.', axis(0)),
+      chunk('Please pay INV-2041.', axis(1)),
+    ]);
+  await db.$client.end();
+  const search = async (query: Record<string, string>) =>
+    (await app.inject({ url: '/search', query, headers: { cookie: me.cookie } })).json();
+  const texts = async (query: Record<string, string>) =>
+    (await search(query)).items.map((i: { snippet: { text: string }[] }) =>
+      i.snippet.map((piece) => piece.text).join(''),
+    );
+
+  // No word in common: only the vector finds it.
+  expect(await texts({ q: 'budget concerns', mode: 'keyword' })).toEqual([]);
+  expect((await texts({ q: 'budget concerns' }))[0]).toContain('overspending');
+  // The vector prefers the other chunk, but the exact token counts in both lists.
+  expect((await texts({ q: 'INV-2041' }))[0]).toContain('INV-2041');
+  expect((await texts({ q: 'INV-2041', mode: 'vector' }))[0]).toContain('overspending');
+  expect(await texts({ q: 'INV-2041', limit: '1', page: '2' })).toHaveLength(1);
+
+  ollamaDown = true;
+  expect(await search({ q: 'INV-2041' })).toMatchObject({ degraded: true, items: [{}] });
+  const down = await app.inject({
+    url: '/search?q=x&mode=vector',
+    headers: { cookie: me.cookie },
+  });
+  expect(down.statusCode).toBeGreaterThanOrEqual(500);
+  ollamaDown = false;
 });
 
 test('the newest version is shown, and one analysis part can be run again', async () => {

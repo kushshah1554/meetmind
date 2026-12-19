@@ -12,9 +12,10 @@ import {
   summaries,
   transcriptSegments,
 } from '@meetmind/db';
+import { EMBED_MODEL } from '@meetmind/shared';
 import type { Part } from '@meetmind/shared/queue';
 import { chunkTranscript, FOR_SEARCH } from './chunking.js';
-import { EMBED_MODEL, type Embedder } from './llm-providers.js';
+import type { Embedder } from './llm-providers.js';
 import type { Handler } from './processing.js';
 
 const BATCH = 16;

@@ -1,5 +1,7 @@
 // The only code that talks to an LLM. Feature code goes through llm.ts.
 
+import { EMBED_MODEL } from '@meetmind/shared';
+
 export type ProviderName = 'ollama' | 'groq' | 'gemini';
 export type LlmRequest = {
   system: string;
@@ -241,8 +243,6 @@ export function geminiAdapter(
 }
 
 export type Embedder = (texts: string[], signal: AbortSignal) => Promise<number[][]>;
-
-export const EMBED_MODEL = 'nomic-embed-text';
 
 /** Vectors from Ollama's embedding model, one per text. */
 export function ollamaEmbedder(url: string, model = EMBED_MODEL): Embedder {

@@ -161,7 +161,13 @@ export const meetingAudioSchema = z.object({
   peaks: z.array(z.number()),
 });
 
+/** Stored with every vector: those of different models cannot be compared. */
+export const EMBED_MODEL = 'nomic-embed-text';
+
+export const SEARCH_MODES = ['hybrid', 'keyword', 'vector'] as const;
+
 export const searchQuerySchema = z.object({
+  mode: z.enum(SEARCH_MODES).default('hybrid'),
   /** Web search syntax: "exact phrase", or, -without. */
   q: z.string().trim().min(1).max(200),
   from: z.iso.date().optional(),
@@ -175,6 +181,7 @@ export const searchQuerySchema = z.object({
 export const searchResultsSchema = z.object({
   items: z.array(
     z.object({
+      id: z.uuid(),
       meetingId: z.uuid(),
       title: z.string(),
       meetingDate: z.iso.date(),
@@ -187,4 +194,6 @@ export const searchResultsSchema = z.object({
     }),
   ),
   hasMore: z.boolean(),
+  /** Search by meaning was unavailable, so a hybrid search used keywords only. */
+  degraded: z.boolean(),
 });

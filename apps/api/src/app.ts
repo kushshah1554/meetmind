@@ -30,6 +30,7 @@ import { meetingRoutes } from './routes/meetings.js';
 import { searchRoutes } from './routes/search.js';
 import { playbackService } from './services/playback.js';
 import { progressFeed } from './services/progress.js';
+import { queryEmbedder } from './services/query-embedding.js';
 import { uploadService } from './services/uploads.js';
 
 export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] = true) {
@@ -120,7 +121,11 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
       return embedQueue.add(name, jobData, opts);
     },
   });
-  await app.register(searchRoutes, { auth, workspaces, search: searchRepository(db) });
+  await app.register(searchRoutes, {
+    auth,
+    workspaces,
+    search: searchRepository(db, queryEmbedder(env.OLLAMA_URL)),
+  });
 
   await app.register(adminRoutes, {
     auth,
