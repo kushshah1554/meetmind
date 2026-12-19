@@ -7,9 +7,9 @@ export type Chunk = {
   text: string;
 };
 
-const MIN_TOKENS = 1500;
-const MAX_TOKENS = 2500;
-const OVERLAP_TOKENS = 150;
+/** Sizes of the chunks the LLM reads, and of the smaller ones that are searched. */
+const FOR_LLM = { min: 1500, max: 2500, overlap: 150 };
+export const FOR_SEARCH = { min: 300, max: 500, overlap: 50 };
 // A line is cut here even mid-sentence, for speech that was written without punctuation.
 const MAX_LINE_TOKENS = 400;
 const SENTENCE_END = /[.?!…।。？！]["'”’)\]]*$/;
@@ -45,10 +45,10 @@ export function toLines(segments: Spoken[]) {
 }
 
 /**
- * Chunks of 1,500 to 2,500 tokens (the last may be shorter), ending where the speaker
+ * Chunks of `min` to `max` tokens (the last may be shorter), ending where the speaker
  * changes if possible. Each repeats the last few lines of the one before, for context.
  */
-export function chunkTranscript(segments: Spoken[]): Chunk[] {
+export function chunkTranscript(segments: Spoken[], sizes = FOR_LLM): Chunk[] {
   const lines = toLines(segments);
   const costs = lines.map((line) => estimateTokens(`${renderLine(line)}\n`));
   const size = (from: number, to: number) => costs.slice(from, to).reduce((a, b) => a + b, 0);
@@ -57,10 +57,10 @@ export function chunkTranscript(segments: Spoken[]): Chunk[] {
   let fresh = 0; // the first line no chunk has had yet
   while (fresh < lines.length) {
     let end = fresh + 1;
-    while (end < lines.length && size(start, end + 1) <= MAX_TOKENS) end++;
+    while (end < lines.length && size(start, end + 1) <= sizes.max) end++;
     if (end < lines.length) {
       // Back up to a change of speaker, unless that leaves too little.
-      for (let cut = end; cut > fresh && size(start, cut) >= MIN_TOKENS; cut--) {
+      for (let cut = end; cut > fresh && size(start, cut) >= sizes.min; cut--) {
         if (lines[cut]!.speaker !== lines[cut - 1]!.speaker) {
           end = cut;
           break;
@@ -72,7 +72,7 @@ export function chunkTranscript(segments: Spoken[]): Chunk[] {
     fresh = end;
     // At least one line is repeated, even a long one.
     start = end - 1;
-    while (size(start - 1, end) <= OVERLAP_TOKENS) start--;
+    while (start > 0 && size(start - 1, end) <= sizes.overlap) start--;
   }
   return chunks;
 }

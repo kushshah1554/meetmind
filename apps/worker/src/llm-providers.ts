@@ -242,8 +242,10 @@ export function geminiAdapter(
 
 export type Embedder = (texts: string[], signal: AbortSignal) => Promise<number[][]>;
 
+export const EMBED_MODEL = 'nomic-embed-text';
+
 /** Vectors from Ollama's embedding model, one per text. */
-export function ollamaEmbedder(url: string, model = 'nomic-embed-text'): Embedder {
+export function ollamaEmbedder(url: string, model = EMBED_MODEL): Embedder {
   return async (texts, signal) => {
     const response = await post(
       'ollama',

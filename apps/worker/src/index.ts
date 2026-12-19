@@ -1,10 +1,10 @@
-import { setTimeout as sleep } from 'node:timers/promises';
 import { S3Client } from '@aws-sdk/client-s3';
 import { createDb } from '@meetmind/db';
 import { loadEnv } from '@meetmind/shared/env';
-import { PROGRESS_CHANNEL, STAGES, type Stage } from '@meetmind/shared/queue';
+import { PROGRESS_CHANNEL, STAGES } from '@meetmind/shared/queue';
 import { Redis } from 'ioredis';
 import { analyzeStage } from './analyze.js';
+import { embedStage } from './embed.js';
 import { llmFromEnv } from './llm.js';
 import { mediaStage } from './media.js';
 import { ollamaEmbedder } from './llm-providers.js';
@@ -32,34 +32,37 @@ const notify = (meetingId: string) =>
     .publish(PROGRESS_CHANNEL, meetingId)
     .catch((err) => console.error('worker: could not publish progress', err.message));
 
-// Dummy stage until the real one arrives (embed).
-const dummy =
-  (stage: Stage): Handler =>
-  async ({ meetingId }, signal) => {
-    await sleep(2_000, undefined, { signal });
-    if (process.env.WORKER_FAIL_STAGE === stage) throw new Error(`forced failure in ${stage}`);
-    console.log(`worker: ${stage} done for ${meetingId}`);
-  };
-
 // One or the other, never a silent fallback: a failure stays visible on the job.
 const provider =
   env.TRANSCRIPTION_PROVIDER === 'groq'
     ? groqProvider({ apiKey: env.GROQ_API_KEY!, s3, bucket: env.S3_BUCKET })
     : localProvider(env.TRANSCRIBER_URL);
 
+const embed = embedStage({ db, embed: ollamaEmbedder(env.OLLAMA_URL) });
+const analyze = analyzeStage({
+  db,
+  llm: llmFromEnv(env, db),
+  embed: ollamaEmbedder(env.OLLAMA_URL),
+  notify,
+});
+// A part that was run again is not followed by the embed stage, so it is indexed here.
+// A failure is only logged: retrying the job would ask the LLM for yet another version.
+const analyzeAndIndex: Handler = async (data, signal, checkpoint) => {
+  await analyze(data, signal, checkpoint);
+  if (!data.part) return;
+  await embed(data, signal, checkpoint).catch((error) =>
+    console.error(`worker: ${data.meetingId} could not be indexed: ${error.message}`),
+  );
+};
+
 const workers = startWorkers({
   // BullMQ requires workers to wait for Redis rather than give up.
   connection: { url: env.REDIS_URL, maxRetriesPerRequest: null },
   db,
   handlers: {
-    ...(Object.fromEntries(STAGES.map((s) => [s, dummy(s)])) as Record<Stage, Handler>),
     media: mediaStage({ db, s3, bucket: env.S3_BUCKET }),
-    analyze: analyzeStage({
-      db,
-      llm: llmFromEnv(env, db),
-      embed: ollamaEmbedder(env.OLLAMA_URL),
-      notify,
-    }),
+    analyze: analyzeAndIndex,
+    embed,
     transcribe: transcribeStage({
       db,
       provider,

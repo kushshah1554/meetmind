@@ -10,6 +10,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "embed:all": "tsx --env-file-if-exists=../../.env src/embed-all.ts",
     "llm:check": "tsx --env-file-if-exists=../../.env src/llm-check.ts"
   },
   "devDependencies": {

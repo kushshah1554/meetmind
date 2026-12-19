@@ -24,6 +24,7 @@ export const memberRole = pgEnum('member_role', ['owner', 'member', 'viewer']);
 export const mediaKind = pgEnum('media_kind', ['raw', 'audio', 'chunk']);
 export const actionStatus = pgEnum('action_status', ['open', 'done']);
 export const decisionKind = pgEnum('decision_kind', ['decision', 'open_question']);
+export const chunkKind = pgEnum('chunk_kind', ['transcript', 'summary', 'decision', 'action']);
 export const qaRole = pgEnum('qa_role', ['user', 'assistant']);
 
 const id = () => uuid().primaryKey().defaultRandom();
@@ -321,13 +322,25 @@ export const retrievalChunks = pgTable(
     id: id(),
     workspaceId: workspaceId(),
     meetingId: uuid().notNull(),
+    kind: chunkKind().notNull(),
+    // Set for an action item's document, so that deleting the item deletes it too.
+    actionItemId: uuid().references(() => actionItems.id, { onDelete: 'cascade' }),
     text: text().notNull(),
-    embedding: vector({ dimensions: 768 }), // nomic-embed-text; null until embedded
+    embedding: vector({ dimensions: 768 }),
+    embeddingModel: text().notNull(), // vectors of different models cannot be compared
+    speakers: text().array().notNull(),
+    meetingDate: date().notNull(),
     startMs: integer().notNull(),
     endMs: integer().notNull(),
     createdAt: createdAt(),
   },
-  (t) => [inMeeting(t), index().on(t.meetingId), index().on(t.workspaceId, t.createdAt)],
+  (t) => [
+    inMeeting(t),
+    index().on(t.meetingId),
+    index().on(t.actionItemId),
+    index().on(t.workspaceId, t.createdAt),
+    index().using('hnsw', t.embedding.op('vector_cosine_ops')),
+  ],
 );
 
 export const processingJobs = pgTable(

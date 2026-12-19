@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { chunkTranscript, renderLine, type Spoken, toLines } from './chunking.js';
+import { chunkTranscript, FOR_SEARCH, renderLine, type Spoken, toLines } from './chunking.js';
 import { estimateTokens } from './llm.js';
 
 const say = (startMs: number, speaker: string | null, text: string): Spoken => ({
@@ -73,4 +73,15 @@ test('one long turn, and speech without punctuation, still splits', () => {
   const seen = new Set(chunks.flatMap((c) => c.text.match(/word \d+/g)!));
   expect(seen.size).toBe(900);
   expect(chunkTranscript([])).toEqual([]);
+});
+
+test('a short first line before a very long one does not hang', () => {
+  const at = (startMs: number, text: string) => ({
+    startMs,
+    endMs: startMs + 1,
+    text,
+    speaker: 'A',
+  });
+  const chunks = chunkTranscript([at(0, 'Hi.'), at(1, `${'word '.repeat(900)}end.`)], FOR_SEARCH);
+  expect(chunks.map((c) => c.lines.length)).toEqual([1, 2]);
 });
