@@ -17,8 +17,8 @@ import {
 import { PARTS, type Part } from '@meetmind/shared/queue';
 import { z } from 'zod';
 import { type Chunk, chunkTranscript } from './chunking.js';
-import type { Embedder } from './llm-providers.js';
-import type { Llm } from './llm.js';
+import type { Embedder } from '@meetmind/llm';
+import type { Llm } from '@meetmind/llm';
 import type { Handler } from './processing.js';
 import { ACTIONS, actionsSchema, ground, type Item, mergeItems } from './actions.js';
 import {

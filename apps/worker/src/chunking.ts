@@ -1,4 +1,4 @@
-import { estimateTokens } from './llm.js';
+import { estimateTokens } from '@meetmind/llm';
 
 export type Spoken = { startMs: number; endMs: number; text: string; speaker: string | null };
 export type Chunk = {

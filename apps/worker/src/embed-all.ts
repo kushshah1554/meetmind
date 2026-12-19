@@ -3,7 +3,7 @@
 import { createDb, eq, meetings } from '@meetmind/db';
 import { loadEnv } from '@meetmind/shared/env';
 import { embedStage } from './embed.js';
-import { ollamaEmbedder } from './llm-providers.js';
+import { ollamaEmbedder } from '@meetmind/llm';
 
 const env = loadEnv();
 const db = createDb(env.DATABASE_URL);

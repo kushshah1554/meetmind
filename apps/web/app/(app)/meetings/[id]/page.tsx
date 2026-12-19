@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { ActionList } from '@/components/action-list';
+import { AskMeeting } from '@/components/ask-meeting';
 import { AudioPlayer } from '@/components/audio-player';
 import { EmptyState } from '@/components/empty-state';
 import { clock, Evidence } from '@/components/evidence';
@@ -30,6 +31,7 @@ const TABS = [
   ['actions', 'Action items'],
   ['decisions', 'Decisions'],
   ['transcript', 'Transcript'],
+  ['ask', 'Ask'],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -202,11 +204,18 @@ export default function MeetingPage() {
         })}
       </div>
       <div role="tabpanel" id="tab-panel" aria-labelledby={`tab-${tab}`}>
-        {tab !== 'transcript' && (
+        {tab !== 'transcript' && tab !== 'ask' && (
           <p className="mb-4 text-xs text-muted-foreground">
             AI-generated, may contain errors. Click a time to hear it.
           </p>
         )}
+        {/* Kept mounted, so that looking at another tab does not throw the answer away. */}
+        <div hidden={tab !== 'ask'}>
+          <p className="mb-4 text-xs text-muted-foreground">
+            AI-generated, may contain errors. Click a source to hear it.
+          </p>
+          <AskMeeting key={id} meetingId={id} seek={seek} />
+        </div>
         {tab === 'summary' && !data.summary && (
           <EmptyState title="No summary yet">It appears here once the analysis is done.</EmptyState>
         )}

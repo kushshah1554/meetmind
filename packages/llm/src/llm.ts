@@ -1,4 +1,3 @@
-// shortcut: lives in the worker, its only user; move to packages/ when the API needs it (Q&A).
 import { createDb, llmCalls } from '@meetmind/db';
 import type { Env, LlmTask } from '@meetmind/shared/env';
 import { z } from 'zod';
@@ -106,7 +105,7 @@ export function createLlm(options: {
         success,
       }).catch((error) => {
         // An answer that was paid for is worth more than its log line.
-        console.error('worker: could not record an LLM call', error.message);
+        console.error('llm: could not record an LLM call', error.message);
         return null;
       });
     }

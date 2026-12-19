@@ -27,7 +27,7 @@ Working now:
 - Tabs for summary, action items, decisions and transcript; action items can be ticked off,
   corrected and deleted; the meeting exports as Markdown
 
-Meetings are embedded for search; `pnpm --filter @meetmind/worker embed:all` indexes older ones. Search combines keywords and meaning (`mode=hybrid|keyword|vector`). Next: Q&A. See the [product requirements](docs/PRD.md).
+Meetings are embedded for search; `pnpm --filter @meetmind/worker embed:all` indexes older ones. Search combines keywords and meaning (`mode=hybrid|keyword|vector`). Each meeting has an Ask tab that answers from its transcript, with citations. Next: Q&A across meetings. See the [product requirements](docs/PRD.md).
 
 ## Quickstart
 

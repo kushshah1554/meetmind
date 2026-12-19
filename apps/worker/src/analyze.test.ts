@@ -18,7 +18,7 @@ import type { StartedTestContainer } from 'testcontainers';
 import type { z } from 'zod';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { analyzeStage } from './analyze.js';
-import { BadOutput } from './llm.js';
+import { BadOutput } from '@meetmind/llm';
 
 let container: StartedTestContainer;
 let db: ReturnType<typeof createDb>;

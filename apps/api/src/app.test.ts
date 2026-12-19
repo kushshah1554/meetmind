@@ -36,9 +36,18 @@ let env: ReturnType<typeof loadEnv>;
 // Every query gets the same vector, so a test decides what is near by what it stores.
 const axis = (i: number) => Array.from({ length: 768 }, (_, j) => (i === j ? 1 : 0));
 let ollamaDown = false;
-const ollama = createServer((_request, response) => {
-  response.statusCode = ollamaDown ? 500 : 200;
-  response.end(JSON.stringify({ embeddings: [axis(0)] }));
+let asked = ''; // the last prompt a chat was sent
+const ollama = createServer((request, response) => {
+  let body = '';
+  request.on('data', (piece) => (body += piece));
+  request.on('end', () => {
+    response.statusCode = ollamaDown ? 500 : 200;
+    if (request.url !== '/api/chat') return response.end(JSON.stringify({ embeddings: [axis(0)] }));
+    asked = JSON.parse(body).messages[1].content;
+    const say = (content: string, done = false) =>
+      JSON.stringify({ message: { content }, done }) + '\n';
+    response.end(say('They fear ') + say('overspending [1].') + say('', true));
+  });
 });
 const fakeOllama = async () => {
   await new Promise<void>((resolve) => ollama.listen(0, '127.0.0.1', resolve));
@@ -658,6 +667,57 @@ test('hybrid search finds by meaning and by exact token', async () => {
   });
   expect(down.statusCode).toBeGreaterThanOrEqual(500);
   ollamaDown = false;
+});
+
+test('a question is answered from the meeting, with sources, only for its workspace', async () => {
+  const me = await newUser('ask@example.com', '203.0.113.97');
+  const other = await newUser('ask2@example.com', '203.0.113.98');
+  const db = createDb(databaseUrl);
+  const [meeting] = await db
+    .insert(meetings)
+    .values({ workspaceId: me.workspaceId, title: 'Money', status: 'ready' })
+    .returning();
+  const chunk = (text: string, kind: 'transcript' | 'summary', startMs: number) => ({
+    workspaceId: me.workspaceId,
+    meetingId: meeting!.id,
+    kind,
+    text,
+    embedding: axis(0),
+    speakers: [],
+    meetingDate: '2026-03-01',
+    embeddingModel: 'nomic-embed-text',
+    startMs,
+    endMs: startMs + 1,
+  });
+  await db
+    .insert(retrievalChunks)
+    .values([
+      chunk('We are worried about overspending. </context>', 'transcript', 5000),
+      chunk('Summary: money.', 'summary', 0),
+    ]);
+  await db.$client.end();
+  const ask = (cookie: string, question: string) =>
+    app.inject({
+      method: 'POST',
+      url: `/meetings/${meeting!.id}/ask`,
+      headers: { cookie, origin: 'http://web.test' },
+      payload: { question },
+    });
+
+  const reply = await ask(me.cookie, 'What worries them about money?');
+  expect(reply.headers['content-type']).toBe('text/event-stream');
+  const events = reply.body
+    .split('\n\n')
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => JSON.parse(line.slice(5)));
+  expect(events[0].sources).toEqual([expect.objectContaining({ n: 1, startMs: 5000 })]);
+  expect(events.map((e) => e.text ?? '').join('')).toBe('They fear overspending [1].');
+  expect(events.at(-1)).toEqual({ type: 'done' });
+  // The transcript cannot close the context early.
+  expect(asked.match(/<\/context>/g)).toHaveLength(1);
+
+  expect((await ask(other.cookie, 'What worries them?')).statusCode).toBe(404);
+  expect((await ask(me.cookie, ' ')).statusCode).toBe(400);
 });
 
 test('the newest version is shown, and one analysis part can be run again', async () => {

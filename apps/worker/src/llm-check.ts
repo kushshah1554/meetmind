@@ -2,7 +2,7 @@
 import { asc, createDb, desc, llmCalls, workspaces } from '@meetmind/db';
 import { loadEnv } from '@meetmind/shared/env';
 import { z } from 'zod';
-import { llmFromEnv } from './llm.js';
+import { llmFromEnv } from '@meetmind/llm';
 
 const env = loadEnv();
 const db = createDb(env.DATABASE_URL);

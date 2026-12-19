@@ -29,6 +29,7 @@
     "@fastify/swagger": "^9.10.0",
     "@fastify/swagger-ui": "^6.1.5",
     "@meetmind/db": "workspace:*",
+    "@meetmind/llm": "workspace:*",
     "@meetmind/shared": "workspace:*",
     "better-auth": "^1.7.30",
     "bullmq": "6.7.15",

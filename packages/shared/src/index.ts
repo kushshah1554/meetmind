@@ -197,3 +197,25 @@ export const searchResultsSchema = z.object({
   /** Search by meaning was unavailable, so a hybrid search used keywords only. */
   degraded: z.boolean(),
 });
+
+export const askSchema = z.object({ question: z.string().trim().min(1).max(500) });
+
+/** What the answer stream sends, one per Server-Sent Event. */
+export const askEventSchema = z.discriminatedUnion('type', [
+  /** The excerpts the answer cites as [n]. */
+  z.object({
+    type: z.literal('sources'),
+    sources: z.array(
+      z.object({
+        n: z.number(),
+        text: z.string(),
+        startMs: z.number(),
+        speakers: z.array(z.string()),
+      }),
+    ),
+  }),
+  z.object({ type: z.literal('delta'), text: z.string() }),
+  z.object({ type: z.literal('done') }),
+  z.object({ type: z.literal('error'), message: z.string() }),
+]);
+export type AskEvent = z.infer<typeof askEventSchema>;

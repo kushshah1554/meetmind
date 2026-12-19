@@ -11,7 +11,7 @@ import {
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { estimateTokens } from './llm.js';
+import { estimateTokens } from '@meetmind/llm';
 import { embedStage } from './embed.js';
 
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;

@@ -6,6 +6,7 @@ import rateLimit from '@fastify/rate-limit';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import { createDb } from '@meetmind/db';
+import { llmFromEnv } from '@meetmind/llm';
 import type { Env } from '@meetmind/shared/env';
 import { partJob, reindexJob, STAGES } from '@meetmind/shared/queue';
 import { FlowProducer, Queue } from 'bullmq';
@@ -28,6 +29,7 @@ import { healthRoutes } from './routes/health.js';
 import { meRoutes } from './routes/me.js';
 import { meetingRoutes } from './routes/meetings.js';
 import { searchRoutes } from './routes/search.js';
+import { answerService } from './services/answer.js';
 import { playbackService } from './services/playback.js';
 import { progressFeed } from './services/progress.js';
 import { queryEmbedder } from './services/query-embedding.js';
@@ -125,6 +127,7 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
     auth,
     workspaces,
     search: searchRepository(db, queryEmbedder(env.OLLAMA_URL)),
+    answer: answerService(llmFromEnv(env, db)),
   });
 
   await app.register(adminRoutes, {

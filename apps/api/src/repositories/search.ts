@@ -33,15 +33,16 @@ const pieces = (headline: string) =>
 /** How many results each search contributes to a fused list. */
 const CANDIDATES = 30;
 
-type Search = z.output<typeof searchQuerySchema>;
+type Search = z.output<typeof searchQuerySchema> & { kind?: 'transcript' };
 
 export function searchRepository(
   db: ReturnType<typeof createDb>,
   embed: (query: string) => Promise<number[]>,
 ) {
   const tsquery = (q: string) => sql`websearch_to_tsquery('english', ${q})`;
-  const filters = (workspaceId: string, { from, to, speaker, meetingId }: Search) => [
+  const filters = (workspaceId: string, { from, to, speaker, meetingId, kind }: Search) => [
     eq(retrievalChunks.workspaceId, workspaceId),
+    kind ? eq(retrievalChunks.kind, kind) : undefined,
     from ? sql`${retrievalChunks.meetingDate} >= ${from}` : undefined,
     to ? sql`${retrievalChunks.meetingDate} <= ${to}` : undefined,
     meetingId ? eq(retrievalChunks.meetingId, meetingId) : undefined,
@@ -50,8 +51,13 @@ export function searchRepository(
       : undefined,
   ];
 
-  async function byKeyword(workspaceId: string, search: Search, limit: number, offset = 0) {
-    const query = tsquery(search.q);
+  async function byKeyword(
+    workspaceId: string,
+    search: Search,
+    limit: number,
+    offset = 0,
+    query = tsquery(search.q),
+  ) {
     const rows = await db
       .select({ id: retrievalChunks.id })
       .from(retrievalChunks)
@@ -112,7 +118,62 @@ export function searchRepository(
     });
   }
 
+  /** Both searches at once, fused. Without the vector half, `onDegraded` is told why. */
+  async function hybrid(
+    workspaceId: string,
+    search: Search,
+    onDegraded: (error: unknown) => void,
+    words?: ReturnType<typeof tsquery>,
+  ) {
+    const lists = await Promise.all([
+      byMeaning(workspaceId, search).catch((error) => {
+        onDegraded(error);
+        return [];
+      }),
+      byKeyword(workspaceId, search, CANDIDATES, 0, words),
+    ]);
+    return fuse(...lists);
+  }
+
   return {
+    /**
+     * The transcript excerpts of one meeting that a question is best answered from. Any
+     * word of the question may match: asking for all of them would match nothing.
+     */
+    async excerpts(
+      workspaceId: string,
+      meetingId: string,
+      question: string,
+      onDegraded: (error: unknown) => void,
+    ) {
+      const anyWord = sql`replace(plainto_tsquery('english', ${question})::text, '&', '|')::tsquery`;
+      // Only what was said can be cited, so the summary and items are left out.
+      const search: Search = {
+        q: question,
+        meetingId,
+        kind: 'transcript',
+        mode: 'hybrid',
+        page: 1,
+        limit: 8,
+      };
+      const ids = await hybrid(workspaceId, search, onDegraded, anyWord);
+      if (!ids.length) return [];
+      const rows = await db
+        .select({
+          id: retrievalChunks.id,
+          text: retrievalChunks.text,
+          startMs: retrievalChunks.startMs,
+          speakers: retrievalChunks.speakers,
+        })
+        .from(retrievalChunks)
+        .where(inArray(retrievalChunks.id, ids));
+      const found = new Map(rows.map((row) => [row.id, row]));
+      return ids
+        .flatMap((id) => found.get(id) ?? [])
+        .slice(0, search.limit)
+        .map(({ text, startMs, speakers }) => ({ text, startMs, speakers }));
+    },
+
     /** `onDegraded` is told why a hybrid search had to do without the vector half. */
     async search(workspaceId: string, search: Search, onDegraded: (error: unknown) => void) {
       const { mode, q, page, limit } = search;
@@ -123,18 +184,14 @@ export function searchRepository(
       if (mode === 'keyword') {
         ids = await byKeyword(workspaceId, search, limit + 1, offset);
       } else {
-        const meaning = byMeaning(workspaceId, search);
-        const lists = await Promise.all([
+        const fused =
           mode === 'vector'
-            ? meaning
-            : meaning.catch((error) => {
+            ? await byMeaning(workspaceId, search)
+            : await hybrid(workspaceId, search, (error) => {
                 degraded = true;
                 onDegraded(error);
-                return [];
-              }),
-          mode === 'vector' ? [] : byKeyword(workspaceId, search, CANDIDATES),
-        ]);
-        ids = fuse(...lists).slice(offset, offset + limit + 1);
+              });
+        ids = fused.slice(offset, offset + limit + 1);
       }
       return {
         items: await load(ids.slice(0, limit), q),

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { chunkTranscript, FOR_SEARCH, renderLine, type Spoken, toLines } from './chunking.js';
-import { estimateTokens } from './llm.js';
+import { estimateTokens } from '@meetmind/llm';
 
 const say = (startMs: number, speaker: string | null, text: string): Spoken => ({
   startMs,

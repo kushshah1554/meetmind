@@ -1,4 +1,4 @@
-// The only code that talks to an LLM. Feature code goes through llm.ts.
+// Feature code goes through llm.ts, not straight to these.
 
 import { EMBED_MODEL } from '@meetmind/shared';
 
@@ -56,7 +56,7 @@ async function post(
   } catch {
     // not JSON, so there is nothing safe to show
   }
-  console.warn(`worker: ${name} answered ${response.status} ${reason.slice(0, 200)}`);
+  console.warn(`llm: ${name} answered ${response.status} ${reason.slice(0, 200)}`);
   const seconds = Number(response.headers.get('retry-after'));
   throw new LlmError(
     `${name} answered ${response.status}`,
@@ -94,6 +94,7 @@ export function ollamaAdapter(url: string, model: string): Adapter {
     timeoutMs: 15 * 60_000, // a small model on a CPU is slow
     maxInputTokens: OLLAMA_CONTEXT - 2000, // the rest is room for the answer
     async *stream({ system, prompt, temperature, jsonSchema }, signal) {
+      const think = !jsonSchema && /qwen3|deepseek-r1/.test(model);
       // Always streamed: fetch gives up after 5 minutes without any answer.
       const response = await post(
         'ollama',
@@ -108,10 +109,11 @@ export function ollamaAdapter(url: string, model: string): Adapter {
           stream: true,
           // qwen3 reasons even when told not to; `true` at least keeps that out of the answer.
           // A schema already stops it, and models that cannot reason refuse `true`.
-          think: !jsonSchema && /qwen3|deepseek-r1/.test(model),
+          think,
           format: jsonSchema,
           // num_predict stops a small model that loops: it once wrote 3,400 tokens for 500.
-          options: { temperature, num_ctx: OLLAMA_CONTEXT, num_predict: 2000 },
+          // Reasoning counts against it too: at 2,000 an answer could come out empty.
+          options: { temperature, num_ctx: OLLAMA_CONTEXT, num_predict: think ? 4000 : 2000 },
         },
         signal,
       );

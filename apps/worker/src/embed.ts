@@ -15,7 +15,7 @@ import {
 import { EMBED_MODEL } from '@meetmind/shared';
 import type { Part } from '@meetmind/shared/queue';
 import { chunkTranscript, FOR_SEARCH } from './chunking.js';
-import type { Embedder } from './llm-providers.js';
+import type { Embedder } from '@meetmind/llm';
 import type { Handler } from './processing.js';
 
 const BATCH = 16;
