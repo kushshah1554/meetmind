@@ -6,8 +6,11 @@ export type Stage = (typeof STAGES)[number];
 /** What `analyze` produces. Each is saved on its own, as a new version each time it runs. */
 export const PARTS = ['summary', 'actions', 'decisions'] as const;
 export type Part = (typeof PARTS)[number];
-/** With `part`, an `analyze` job runs just that part again. */
-export type StageData = { meetingId: string; workspaceId: string; part?: Part };
+/**
+ * With `part`, an `analyze` job runs just that part again. With `reindex`, an `embed` job
+ * only refreshes what search looks through.
+ */
+export type StageData = { meetingId: string; workspaceId: string; part?: Part; reindex?: true };
 
 /** Redis channel. The message is the id of a meeting whose progress changed. */
 export const PROGRESS_CHANNEL = 'meeting-progress';
@@ -29,6 +32,13 @@ export const partJob = (data: StageData & { part: Part }, overrides: JobsOptions
     ...overrides,
     jobId: `${data.meetingId}-${data.part}-${Date.now()}`,
   },
+});
+
+/** A job that indexes a meeting again after a person corrected it. */
+export const reindexJob = ({ meetingId, workspaceId }: StageData) => ({
+  name: 'embed',
+  data: { meetingId, workspaceId, reindex: true } satisfies StageData,
+  opts: { ...JOB_OPTIONS, jobId: `${meetingId}-reindex-${Date.now()}` },
 });
 
 /**

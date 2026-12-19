@@ -28,9 +28,6 @@ type Document = Pick<
  * Rebuilds what search looks through for one meeting: chunks of the transcript, and the
  * summary, decisions and action items as documents of their own. Running it again replaces
  * them all.
- *
- * shortcut: later edits to action items and speaker names are not re-indexed until this
- * runs again (deleting an item does remove it); enqueue it from the API once search ships.
  */
 export function embedStage(deps: { db: ReturnType<typeof createDb>; embed: Embedder }): Handler {
   const { db, embed } = deps;

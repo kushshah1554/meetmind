@@ -3,6 +3,7 @@ import {
   type AnyPgColumn,
   bigint,
   boolean,
+  customType,
   date,
   foreignKey,
   index,
@@ -18,6 +19,7 @@ import {
   uuid,
   vector,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 
 export const meetingStatus = pgEnum('meeting_status', MEETING_STATUSES);
 export const memberRole = pgEnum('member_role', ['owner', 'member', 'viewer']);
@@ -27,6 +29,7 @@ export const decisionKind = pgEnum('decision_kind', ['decision', 'open_question'
 export const chunkKind = pgEnum('chunk_kind', ['transcript', 'summary', 'decision', 'action']);
 export const qaRole = pgEnum('qa_role', ['user', 'assistant']);
 
+const tsvector = customType<{ data: string }>({ dataType: () => 'tsvector' });
 const id = () => uuid().primaryKey().defaultRandom();
 const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
@@ -330,6 +333,8 @@ export const retrievalChunks = pgTable(
     embeddingModel: text().notNull(), // vectors of different models cannot be compared
     speakers: text().array().notNull(),
     meetingDate: date().notNull(),
+    // For keyword search; Postgres keeps it in step with the text.
+    searchText: tsvector().generatedAlwaysAs(sql`to_tsvector('english', "text")`),
     startMs: integer().notNull(),
     endMs: integer().notNull(),
     createdAt: createdAt(),
@@ -340,6 +345,7 @@ export const retrievalChunks = pgTable(
     index().on(t.actionItemId),
     index().on(t.workspaceId, t.createdAt),
     index().using('hnsw', t.embedding.op('vector_cosine_ops')),
+    index().using('gin', t.searchText),
   ],
 );
 

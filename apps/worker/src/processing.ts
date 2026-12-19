@@ -96,9 +96,9 @@ export function startWorkers(options: {
     const worker = new Worker<StageData & { done?: Record<string, unknown> }>(
       stage,
       async (job) => {
-        // A job for one analysis part only is not a step of the pipeline: the meeting is
-        // already usable, and the part keeps its own status.
-        const track = job.data.part === undefined;
+        // A job for one analysis part, or to index again, is not a step of the pipeline:
+        // the meeting is already usable.
+        const track = !job.data.part && !job.data.reindex;
         if (track) {
           await setStage(stage, job.data, {
             status: 'active',
@@ -152,7 +152,7 @@ export function startWorkers(options: {
 
     // An event rather than a catch block: it also covers jobs that stalled once too often.
     worker.on('failed', (job: Job<StageData> | undefined, error) => {
-      if (!job || job.data.part) return;
+      if (!job || job.data.part || job.data.reindex) return;
       const final = job.finishedOn !== undefined;
       const write = (async () => {
         await setStage(stage, job.data, {

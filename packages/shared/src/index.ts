@@ -160,3 +160,31 @@ export const meetingAudioSchema = z.object({
   /** Loudness from 0 to 1 in equal slices of the recording, for the waveform. */
   peaks: z.array(z.number()),
 });
+
+export const searchQuerySchema = z.object({
+  /** Web search syntax: "exact phrase", or, -without. */
+  q: z.string().trim().min(1).max(200),
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  speaker: z.string().trim().min(1).max(100).optional(),
+  meetingId: z.uuid().optional(),
+  page: z.coerce.number().int().min(1).max(100).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+export const searchResultsSchema = z.object({
+  items: z.array(
+    z.object({
+      meetingId: z.uuid(),
+      title: z.string(),
+      meetingDate: z.iso.date(),
+      kind: z.enum(['transcript', 'summary', 'decision', 'action']),
+      startMs: z.number(),
+      endMs: z.number(),
+      speakers: z.array(z.string()),
+      // In pieces rather than HTML: transcript text must never be rendered as markup.
+      snippet: z.array(z.object({ text: z.string(), match: z.boolean() })),
+    }),
+  ),
+  hasMore: z.boolean(),
+});

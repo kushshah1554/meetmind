@@ -101,11 +101,14 @@ async function run() {
     const row = rows.find((r) => r.stage === s)!;
     return [row.status, row.attempts, row.error];
   });
-  return { status, stages };
+  return { meetingId, status, stages };
 }
 
 test('a meeting flows through every stage in order', async () => {
-  expect(await run()).toEqual({ status: 'ready', stages: Array(4).fill(['completed', 1, null]) });
+  expect(await run()).toMatchObject({
+    status: 'ready',
+    stages: Array(4).fill(['completed', 1, null]),
+  });
   expect(ran).toEqual(STAGES);
   expect(statuses).toEqual(['processing', 'processing', 'analyzing', 'analyzing']);
 }, 30_000);
@@ -140,7 +143,7 @@ test('a job for one analysis part leaves the meeting and the analyze stage alone
 
 test('a failing stage is tried three times, then the meeting fails', async () => {
   broken = 'transcribe';
-  expect(await run()).toEqual({
+  expect(await run()).toMatchObject({
     status: 'failed',
     stages: [
       ['completed', 1, null],
@@ -173,7 +176,10 @@ test('a failing stage is tried three times, then the meeting fails', async () =>
 test('a rate limited stage waits, costs no attempt and keeps its progress', async () => {
   limitedOnce = true;
   const started = Date.now();
-  expect(await run()).toEqual({ status: 'ready', stages: Array(4).fill(['completed', 1, null]) });
+  expect(await run()).toMatchObject({
+    status: 'ready',
+    stages: Array(4).fill(['completed', 1, null]),
+  });
   expect(Date.now() - started).toBeGreaterThanOrEqual(1500);
   expect(ran).toEqual(['media', 'transcribe', 'transcribe', 'analyze', 'embed']);
   expect(resumedWith).toEqual(['kept']);
@@ -187,3 +193,15 @@ test('a stage that hangs is timed out', async () => {
   expect(stages[0]).toEqual(['failed', 3, 'media timed out']);
   hung = undefined;
 }, 30_000);
+
+test('a failing re-index job leaves the meeting ready', async () => {
+  const { meetingId } = await run();
+  const queue = new Queue('embed', { connection });
+  broken = 'embed';
+  const job = await queue.add('embed', { meetingId, workspaceId, reindex: true });
+  await vi.waitFor(async () => expect(await job.getState()).toBe('failed'), { timeout: 20_000 });
+  broken = undefined;
+  const [meeting] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
+  expect(meeting!.status).toBe('ready');
+  await queue.close();
+});

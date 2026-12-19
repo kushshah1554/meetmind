@@ -7,7 +7,7 @@ import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import { createDb } from '@meetmind/db';
 import type { Env } from '@meetmind/shared/env';
-import { partJob, STAGES } from '@meetmind/shared/queue';
+import { partJob, reindexJob, STAGES } from '@meetmind/shared/queue';
 import { FlowProducer, Queue } from 'bullmq';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import {
@@ -20,12 +20,14 @@ import { createAuth } from './auth.js';
 import { errorHandler, PROBLEM_TYPE, problem } from './problem.js';
 import { healthRepository } from './repositories/health.js';
 import { meetingRepository } from './repositories/meetings.js';
+import { searchRepository } from './repositories/search.js';
 import { workspaceRepository } from './repositories/workspaces.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
 import { healthRoutes } from './routes/health.js';
 import { meRoutes } from './routes/me.js';
 import { meetingRoutes } from './routes/meetings.js';
+import { searchRoutes } from './routes/search.js';
 import { playbackService } from './services/playback.js';
 import { progressFeed } from './services/progress.js';
 import { uploadService } from './services/uploads.js';
@@ -98,6 +100,7 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
   const uploads = uploadService(meetings, s3, env.S3_BUCKET, (flow) => flows.add(flow));
   const playback = playbackService(s3, env.S3_BUCKET);
   const analyzeQueue = queues.find((q) => q.name === 'analyze')!;
+  const embedQueue = queues.find((q) => q.name === 'embed')!;
   const feed = progressFeed(redis, (err) => app.log.warn({ err }, 'redis subscriber error'));
   // Open event streams would otherwise keep the server from closing.
   app.addHook('preClose', async () => feed.close());
@@ -112,7 +115,12 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
       const { name, data: jobData, opts } = partJob(data);
       return analyzeQueue.add(name, jobData, opts);
     },
+    reindex: (data) => {
+      const { name, data: jobData, opts } = reindexJob(data);
+      return embedQueue.add(name, jobData, opts);
+    },
   });
+  await app.register(searchRoutes, { auth, workspaces, search: searchRepository(db) });
 
   await app.register(adminRoutes, {
     auth,

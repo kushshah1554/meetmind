@@ -43,8 +43,16 @@ export const meetingRoutes: FastifyPluginAsyncZod<{
   feed: ProgressFeed;
   /** Adds a job that runs one analysis part again. */
   regenerate: (data: StageData & { part: Part }) => Promise<unknown>;
-}> = async (app, { auth, workspaces, meetings, uploads, playback, feed, regenerate }) => {
+  /** Adds a job that brings the search index up to date with a correction. */
+  reindex: (data: StageData) => Promise<unknown>;
+}> = async (app, options) => {
+  const { auth, workspaces, meetings, uploads, playback, feed, regenerate, reindex } = options;
   const writer = [requireAuth(auth, workspaces), requireWriter];
+  // The correction is already saved, so a queue that is down must not report it as failed.
+  const refresh = (request: FastifyRequest, meetingId: string) =>
+    reindex({ meetingId, workspaceId: request.workspaceId }).catch((err) =>
+      request.log.warn({ err }, 'could not queue re-indexing'),
+    );
 
   app.post(
     '/meetings',
@@ -229,6 +237,7 @@ export const meetingRoutes: FastifyPluginAsyncZod<{
       if (!(await meetings.renameSpeaker(ids, request.body.name || null))) {
         throw httpError(404, 'No such speaker');
       }
+      await refresh(request, meetingId);
       return reply.code(204).send(null);
     },
   );
@@ -252,6 +261,7 @@ export const meetingRoutes: FastifyPluginAsyncZod<{
       if (!(await meetings.editActionItem(ids, request.body))) {
         throw httpError(404, 'No such action item');
       }
+      await refresh(request, meetingId);
       return reply.code(204).send(null);
     },
   );

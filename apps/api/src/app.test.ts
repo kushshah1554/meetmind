@@ -7,6 +7,7 @@ import {
   meetings,
   processingJobs,
   actionItems,
+  retrievalChunks,
   decisions,
   speakers,
   summaries,
@@ -504,6 +505,10 @@ test('action items can be corrected and deleted, and the meeting exported', asyn
     dueDate: '2026-12-21',
     status: 'done',
   });
+  const queue = new Queue('embed', { connection: { url: redisUrl } });
+  const queued = await queue.getJobs();
+  await queue.close();
+  expect(queued.map((job) => job.data)).toContainEqual({ ...ids, reindex: true });
   await send(me.cookie, 'PATCH', url, { owner: 'Sam', dueDate: null });
   expect((await items())[0]).toMatchObject({
     ownerSpeakerId: null,
@@ -536,6 +541,57 @@ test('action items can be corrected and deleted, and the meeting exported', asyn
   expect((await send(me.cookie, 'DELETE', url)).statusCode).toBe(204);
   expect((await send(me.cookie, 'DELETE', url)).statusCode).toBe(404);
   expect((await items()).map((i: { id: string }) => i.id)).toEqual([gone!.id]);
+});
+
+test('search finds phrases and tokens, filtered and only in its own workspace', async () => {
+  const me = await newUser('search@example.com', '203.0.113.90');
+  const other = await newUser('search2@example.com', '203.0.113.91');
+  const db = createDb(databaseUrl);
+  const [meeting] = await db
+    .insert(meetings)
+    .values({ workspaceId: me.workspaceId, title: 'Ops', status: 'ready' })
+    .returning();
+  const ids = { workspaceId: me.workspaceId, meetingId: meeting!.id };
+  const chunk = (text: string, speakers: string[], meetingDate: string) => ({
+    ...ids,
+    kind: 'transcript' as const,
+    text,
+    speakers,
+    meetingDate,
+    embeddingModel: 'test',
+    startMs: 1000,
+    endMs: 2000,
+  });
+  await db
+    .insert(retrievalChunks)
+    .values([
+      chunk('Priya: The Kathmandu office needs <b>chairs</b>.', ['Priya'], '2026-03-01'),
+      chunk('Lee: The office in Kathmandu pays invoice INV-2041.', ['Lee'], '2026-04-01'),
+    ]);
+  await db.$client.end();
+
+  const search = async (query: Record<string, string>, cookie = me.cookie) =>
+    app.inject({ url: '/search', query, headers: { cookie } });
+  const found = async (query: Record<string, string>) =>
+    (await search(query)).json().items.map((i: { speakers: string[] }) => i.speakers[0]);
+
+  expect((await found({ q: 'kathmandu' })).sort()).toEqual(['Lee', 'Priya']);
+  expect(await found({ q: '"Kathmandu office"' })).toEqual(['Priya']);
+  expect(await found({ q: 'INV-2041' })).toEqual(['Lee']);
+  expect(await found({ q: 'office -chairs' })).toEqual(['Lee']);
+  expect(await found({ q: 'office', speaker: 'priya' })).toEqual(['Priya']);
+  expect(await found({ q: 'office', from: '2026-03-15', to: '2026-04-01' })).toEqual(['Lee']);
+  expect(await found({ q: 'office', meetingId: ids.workspaceId })).toEqual([]);
+
+  const first = (await search({ q: 'chairs', limit: '1' })).json();
+  expect(first.hasMore).toBe(false);
+  expect(first.items[0].snippet).toContainEqual({ text: 'chairs', match: true });
+  expect((await search({ q: 'office', limit: '1' })).json().hasMore).toBe(true);
+  expect(await found({ q: 'office', limit: '1', page: '2' })).toHaveLength(1);
+
+  expect((await search({ q: 'office' }, other.cookie)).json().items).toEqual([]);
+  expect((await search({ q: ' ' })).statusCode).toBe(400);
+  expect((await app.inject({ url: '/search?q=office' })).statusCode).toBe(401);
 });
 
 test('the newest version is shown, and one analysis part can be run again', async () => {
