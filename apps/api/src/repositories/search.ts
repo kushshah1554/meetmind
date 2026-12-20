@@ -255,7 +255,9 @@ export function searchRepository(
           meetingDate: retrievalChunks.meetingDate,
           text: retrievalChunks.text,
           startMs: retrievalChunks.startMs,
+          endMs: retrievalChunks.endMs,
           speakers: retrievalChunks.speakers,
+          kind: retrievalChunks.kind,
         })
         .from(retrievalChunks)
         .innerJoin(meetings, eq(meetings.id, retrievalChunks.meetingId))
@@ -264,8 +266,8 @@ export function searchRepository(
       return ids.flatMap((id) => {
         const row = found.get(id);
         if (!row) return [];
-        const { meetingId, title, meetingDate, text, startMs, speakers } = row;
-        return [{ meetingId, title, meetingDate, text, startMs, speakers }];
+        const { meetingId, title, meetingDate, text, startMs, endMs, speakers, kind } = row;
+        return [{ meetingId, title, meetingDate, text, startMs, endMs, speakers, kind }];
       });
     },
 

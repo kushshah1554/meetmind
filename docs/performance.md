@@ -18,6 +18,6 @@ there is no p50 or p95. With the reranker they were not measured: the run was st
 The reranker model was loaded during the baseline runs, which may have slowed the answers.
 
 - The cache only helps a repeated query, within 30 seconds for results.
-- The reranker adds about 3.4 s to a search. It stays off (`RERANK=false`) unless the
-  Day 28 retrieval metrics show it finds better results.
+- The reranker adds about 3.4 s to a search. It finds better results (see Retrieval quality in
+  the README), but it is off by default (`RERANK=false`) because of that delay.
 - 31 chunks is very small: the database times will not hold for a large workspace.

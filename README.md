@@ -8,7 +8,7 @@ The diagram shows the target design; see the status below for what exists today.
 
 ![Uploading a recording and reading its transcript](docs/demo.gif)
 
-## Status: v0.2.0 (uploads and transcription)
+## Status: v0.4.0 (search and Q&A)
 
 Working now:
 
@@ -27,7 +27,36 @@ Working now:
 - Tabs for summary, action items, decisions and transcript; action items can be ticked off,
   corrected and deleted; the meeting exports as Markdown
 
-Meetings are embedded for search; `pnpm --filter @meetmind/worker embed:all` indexes older ones. Search combines keywords and meaning (`mode=hybrid|keyword|vector`). Each meeting has an Ask tab that answers from its transcript, with citations. The Ask page does the same across all meetings, with follow-ups and saved conversations. See the [product requirements](docs/PRD.md).
+- Search across meetings by keywords, meaning or both (`mode=hybrid|keyword|vector`);
+  `pnpm --filter @meetmind/worker embed:all` indexes older meetings
+- An Ask tab per meeting and an Ask page across all of them, with citations, follow-ups and saved
+  conversations
+- Optional reranking (`RERANK=true`) and short-lived caching; see [latency](docs/performance.md)
+
+See the [product requirements](docs/PRD.md).
+
+## Retrieval quality
+
+40 questions in [`evals/retrieval.jsonl`](evals/retrieval.jsonl), each naming the meeting and the
+moment that answers it. Hit@5 is the share with a correct chunk in the first five results; MRR is
+the mean of 1 / position of the first correct one.
+
+| Setup                              | Hit@5 |  MRR |
+| ---------------------------------- | ----: | ---: |
+| Vector                             |  0.78 | 0.62 |
+| Keyword (all words must match)     |  0.30 | 0.29 |
+| Hybrid (the search page)           |  0.85 | 0.73 |
+| Ask retrieval (any word may match) |  0.95 | 0.85 |
+| Hybrid + reranker                  |  0.97 | 0.88 |
+| Ask retrieval + reranker           |  0.97 | 0.94 |
+
+Read these as a comparison, not as quality in general: the corpus is 7 recordings of mock
+interviews (one uploaded three times), about 30 chunks, and the questions were written by an AI
+model that had read the transcripts. The reranker helps here but adds about 3.4 s per query on a
+CPU, so it is off by default.
+
+Run it with `pnpm --filter @meetmind/api eval -- --rerank`. The questions point at meeting ids in
+the author's database; to evaluate your own meetings, replace them.
 
 ## Quickstart
 
