@@ -33,6 +33,7 @@
     "@meetmind/shared": "workspace:*",
     "better-auth": "^1.7.30",
     "bullmq": "6.7.15",
+    "chrono-node": "^2.10.3",
     "drizzle-orm": "0.45.4",
     "fastify": "^5.12.8",
     "fastify-type-provider-zod": "^7.0.0",

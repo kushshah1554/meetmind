@@ -4,12 +4,14 @@ import {
   eq,
   inArray,
   meetings,
+  or,
   retrievalChunks,
   sql,
   type createDb,
 } from '@meetmind/db';
 import { EMBED_MODEL, type searchQuerySchema } from '@meetmind/shared';
 import type { z } from 'zod';
+import type { Filters } from '../services/filters.js';
 import { fuse } from '../services/rrf.js';
 
 // Control characters mark the matches, because no transcript contains them.
@@ -33,16 +35,31 @@ const pieces = (headline: string) =>
 /** How many results each search contributes to a fused list. */
 const CANDIDATES = 30;
 
-type Search = z.output<typeof searchQuerySchema> & { kind?: 'transcript' };
+type Search = z.output<typeof searchQuerySchema> & {
+  kinds?: ('transcript' | 'decision' | 'action')[];
+  /** Keeps what any of them said or owns, or what names them. */
+  people?: string[];
+};
 
 export function searchRepository(
   db: ReturnType<typeof createDb>,
   embed: (query: string) => Promise<number[]>,
 ) {
   const tsquery = (q: string) => sql`websearch_to_tsquery('english', ${q})`;
-  const filters = (workspaceId: string, { from, to, speaker, meetingId, kind }: Search) => [
+  const filters = (
+    workspaceId: string,
+    { from, to, speaker, meetingId, kinds, people }: Search,
+  ) => [
     eq(retrievalChunks.workspaceId, workspaceId),
-    kind ? eq(retrievalChunks.kind, kind) : undefined,
+    kinds ? inArray(retrievalChunks.kind, kinds) : undefined,
+    people?.length
+      ? or(
+          ...people.flatMap((person) => [
+            sql`exists (select 1 from unnest(${retrievalChunks.speakers}) as name where lower(name) = lower(${person}))`,
+            sql`position(lower(${person}) in lower(${retrievalChunks.text})) > 0`,
+          ]),
+        )
+      : undefined,
     from ? sql`${retrievalChunks.meetingDate} >= ${from}` : undefined,
     to ? sql`${retrievalChunks.meetingDate} <= ${to}` : undefined,
     meetingId ? eq(retrievalChunks.meetingId, meetingId) : undefined,
@@ -135,7 +152,67 @@ export function searchRepository(
     return fuse(...lists);
   }
 
+  const anyWord = (question: string) =>
+    sql`replace(plainto_tsquery('english', ${question})::text, '&', '|')::tsquery`;
+
   return {
+    /** Everyone who has spoken or owns something in the workspace. */
+    async people(workspaceId: string) {
+      const { rows } = await db.execute<{ name: string }>(
+        sql`select distinct unnest(${retrievalChunks.speakers}) as name from ${retrievalChunks}
+          where ${retrievalChunks.workspaceId} = ${workspaceId}`,
+      );
+      return rows.map((row) => row.name);
+    },
+
+    /** The excerpts of all meetings that a question is best answered from. */
+    async across(
+      workspaceId: string,
+      question: string,
+      { from, to, people, tasksOnly }: Filters,
+      onDegraded: (error: unknown) => void,
+    ) {
+      const base: Search = {
+        q: question,
+        from,
+        to,
+        people,
+        // Never the summaries: only what can be traced to a moment is cited.
+        kinds: tasksOnly ? ['action'] : ['transcript', 'decision', 'action'],
+        mode: 'hybrid',
+        page: 1,
+        limit: 16,
+      };
+      let ids = await hybrid(workspaceId, base, onDegraded, anyWord(question));
+      // No action item may have been extracted for what was in fact promised.
+      if (!ids.length && tasksOnly) {
+        const all = { ...base, kinds: ['transcript' as const] };
+        ids = await hybrid(workspaceId, all, onDegraded, anyWord(question));
+      }
+      ids = ids.slice(0, base.limit);
+      if (!ids.length) return [];
+      const rows = await db
+        .select({
+          id: retrievalChunks.id,
+          meetingId: retrievalChunks.meetingId,
+          title: meetings.title,
+          meetingDate: retrievalChunks.meetingDate,
+          text: retrievalChunks.text,
+          startMs: retrievalChunks.startMs,
+          speakers: retrievalChunks.speakers,
+        })
+        .from(retrievalChunks)
+        .innerJoin(meetings, eq(meetings.id, retrievalChunks.meetingId))
+        .where(inArray(retrievalChunks.id, ids));
+      const found = new Map(rows.map((row) => [row.id, row]));
+      return ids.flatMap((id) => {
+        const row = found.get(id);
+        if (!row) return [];
+        const { meetingId, title, meetingDate, text, startMs, speakers } = row;
+        return [{ meetingId, title, meetingDate, text, startMs, speakers }];
+      });
+    },
+
     /**
      * The transcript excerpts of one meeting that a question is best answered from. Any
      * word of the question may match: asking for all of them would match nothing.
@@ -146,17 +223,16 @@ export function searchRepository(
       question: string,
       onDegraded: (error: unknown) => void,
     ) {
-      const anyWord = sql`replace(plainto_tsquery('english', ${question})::text, '&', '|')::tsquery`;
       // Only what was said can be cited, so the summary and items are left out.
       const search: Search = {
         q: question,
         meetingId,
-        kind: 'transcript',
+        kinds: ['transcript'],
         mode: 'hybrid',
         page: 1,
         limit: 8,
       };
-      const ids = await hybrid(workspaceId, search, onDegraded, anyWord);
+      const ids = await hybrid(workspaceId, search, onDegraded, anyWord(question));
       if (!ids.length) return [];
       const rows = await db
         .select({

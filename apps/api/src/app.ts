@@ -21,9 +21,11 @@ import { createAuth } from './auth.js';
 import { errorHandler, PROBLEM_TYPE, problem } from './problem.js';
 import { healthRepository } from './repositories/health.js';
 import { meetingRepository } from './repositories/meetings.js';
+import { qaRepository } from './repositories/qa.js';
 import { searchRepository } from './repositories/search.js';
 import { workspaceRepository } from './repositories/workspaces.js';
 import { adminRoutes } from './routes/admin.js';
+import { askRoutes } from './routes/ask.js';
 import { authRoutes } from './routes/auth.js';
 import { healthRoutes } from './routes/health.js';
 import { meRoutes } from './routes/me.js';
@@ -123,12 +125,10 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
       return embedQueue.add(name, jobData, opts);
     },
   });
-  await app.register(searchRoutes, {
-    auth,
-    workspaces,
-    search: searchRepository(db, queryEmbedder(env.OLLAMA_URL)),
-    answer: answerService(llmFromEnv(env, db)),
-  });
+  const search = searchRepository(db, queryEmbedder(env.OLLAMA_URL));
+  const answers = answerService(llmFromEnv(env, db));
+  await app.register(searchRoutes, { auth, workspaces, search, answers });
+  await app.register(askRoutes, { auth, workspaces, search, answers, qa: qaRepository(db) });
 
   await app.register(adminRoutes, {
     auth,

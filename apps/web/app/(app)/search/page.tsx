@@ -1,16 +1,12 @@
 'use client';
 
-import {
-  meetingAudioSchema,
-  meetingListSchema,
-  SEARCH_MODES,
-  searchResultsSchema,
-} from '@meetmind/shared';
+import { meetingListSchema, SEARCH_MODES, searchResultsSchema } from '@meetmind/shared';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState } from 'react';
 import { EmptyState } from '@/components/empty-state';
 import { clock } from '@/components/evidence';
+import { MomentPlayer } from '@/components/moment-player';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { apiGet } from '@/lib/api';
@@ -25,18 +21,6 @@ const KIND_NAMES = {
 const SELECT = 'h-8 rounded-lg border border-input bg-background px-2 text-sm';
 
 type Playing = { resultId: string; meetingId: string; startMs: number; clicks: number };
-
-function Player({ meetingId, startMs }: { meetingId: string; startMs: number }) {
-  const { data, isError } = useQuery({
-    queryKey: ['audio', meetingId],
-    queryFn: () => apiGet(`/meetings/${meetingId}/audio`, meetingAudioSchema),
-    staleTime: Infinity, // a new link would restart the player
-  });
-  if (isError) return <p role="alert">Could not load the audio.</p>;
-  if (!data) return <p role="status">Loading audio…</p>;
-  // `#t=` makes the browser start there.
-  return <audio src={`${data.url}#t=${startMs / 1000}`} controls autoPlay className="w-full" />;
-}
 
 export default function SearchPage() {
   const [query, setQuery] = useState(''); // what was last submitted, as a query string
@@ -167,7 +151,7 @@ export default function SearchPage() {
                   )}
                 </p>
                 {playing?.resultId === item.id && (
-                  <Player key={playing.clicks} meetingId={meetingId} startMs={item.startMs} />
+                  <MomentPlayer key={playing.clicks} meetingId={meetingId} startMs={item.startMs} />
                 )}
               </li>
             ))}

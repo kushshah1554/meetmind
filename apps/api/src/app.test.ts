@@ -43,9 +43,15 @@ const ollama = createServer((request, response) => {
   request.on('end', () => {
     response.statusCode = ollamaDown ? 500 : 200;
     if (request.url !== '/api/chat') return response.end(JSON.stringify({ embeddings: [axis(0)] }));
-    asked = JSON.parse(body).messages[1].content;
+    const { messages, format } = JSON.parse(body);
     const say = (content: string, done = false) =>
       JSON.stringify({ message: { content }, done }) + '\n';
+    // Only the rewrite of a follow-up asks for JSON.
+    if (format) {
+      const rewritten = JSON.stringify({ question: 'What did Ramesh promise about the deck?' });
+      return response.end(say(rewritten) + say('', true));
+    }
+    asked = messages[1].content;
     response.end(say('They fear ') + say('overspending [1].') + say('', true));
   });
 });
@@ -718,6 +724,89 @@ test('a question is answered from the meeting, with sources, only for its worksp
 
   expect((await ask(other.cookie, 'What worries them?')).statusCode).toBe(404);
   expect((await ask(me.cookie, ' ')).statusCode).toBe(400);
+});
+
+test('a question across meetings is narrowed, followed up and saved for its asker', async () => {
+  const me = await newUser('across@example.com', '203.0.113.99');
+  const other = await newUser('across2@example.com', '203.0.113.100');
+  const db = createDb(databaseUrl);
+  const [first, second] = await db
+    .insert(meetings)
+    .values(
+      ['Standup', 'Review'].map((title) => ({
+        workspaceId: me.workspaceId,
+        title,
+        status: 'ready' as const,
+      })),
+    )
+    .returning();
+  const doc = (meetingId: string, text: string, owner: string) => ({
+    workspaceId: me.workspaceId,
+    meetingId,
+    kind: 'action' as const,
+    text,
+    embedding: axis(0),
+    speakers: [owner],
+    meetingDate: new Date().toISOString().slice(0, 10),
+    embeddingModel: 'nomic-embed-text',
+    startMs: 1000,
+    endMs: 1000,
+  });
+  await db
+    .insert(retrievalChunks)
+    .values([
+      doc(first!.id, 'Action item: send the deck (owner Ramesh)', 'Ramesh'),
+      doc(second!.id, 'Action item: book the room (owner Ramesh)', 'Ramesh'),
+      doc(second!.id, 'Action item: pay the invoice (owner Lee)', 'Lee'),
+    ]);
+  await db.$client.end();
+
+  const headers = (cookie: string) => ({ cookie, origin: 'http://web.test' });
+  const ask = async (payload: object, cookie = me.cookie) => {
+    const reply = await app.inject({
+      method: 'POST',
+      url: '/ask',
+      headers: headers(cookie),
+      payload,
+    });
+    const events = reply.body
+      .split('\n\n')
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => JSON.parse(line.slice(5)));
+    return { status: reply.statusCode, events };
+  };
+
+  const one = await ask({ question: 'What did Ramesh commit to this month?' });
+  const titles = one.events[0].sources.map((s: { title: string }) => s.title);
+  expect(titles.sort()).toEqual(['Review', 'Standup']);
+  expect(one.events[0].searched).toContain('Ramesh');
+  const { threadId } = one.events.at(-1);
+
+  const two = await ask({ question: 'and the deck?', threadId });
+  expect(two.events[0].searched).toContain('What did Ramesh promise about the deck?');
+  expect(asked).toContain('Question: What did Ramesh promise about the deck?');
+
+  const thread = await app.inject({ url: `/ask/threads/${threadId}`, headers: headers(me.cookie) });
+  expect(thread.json().messages.map((m: { content: string }) => m.content)).toEqual([
+    'What did Ramesh commit to this month?',
+    'They fear overspending [1].',
+    'and the deck?',
+    'They fear overspending [1].',
+  ]);
+  const list = await app.inject({ url: '/ask/threads', headers: headers(me.cookie) });
+  expect(list.json().items).toEqual([
+    { id: threadId, title: 'What did Ramesh commit to this month?' },
+  ]);
+
+  // Nobody else can read it or add to it, and another workspace has nothing to answer from.
+  const theirs = await app.inject({
+    url: `/ask/threads/${threadId}`,
+    headers: headers(other.cookie),
+  });
+  expect(theirs.statusCode).toBe(404);
+  expect((await ask({ question: 'more?', threadId }, other.cookie)).status).toBe(404);
+  const empty = await ask({ question: 'What did Ramesh commit to?' }, other.cookie);
+  expect(empty.events[1].text).toBe('Not discussed in these meetings.');
 });
 
 test('the newest version is shown, and one analysis part can be run again', async () => {
