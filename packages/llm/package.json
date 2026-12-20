@@ -13,10 +13,12 @@
     "build": "tsc",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "coverage": "vitest run --coverage"
   },
   "devDependencies": {
     "@meetmind/config": "workspace:*",
+    "@vitest/coverage-v8": "5.1.2",
     "vitest": "^5.1.2"
   },
   "dependencies": {

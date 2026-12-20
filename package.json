@@ -11,6 +11,7 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
+    "coverage": "turbo run coverage",
     "format": "prettier --write .",
     "prepare": "husky",
     "llm:check": "pnpm --filter @meetmind/worker llm:check",

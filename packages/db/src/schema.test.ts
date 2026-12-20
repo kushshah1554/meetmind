@@ -1,19 +1,23 @@
 // Migrates a throwaway database, so it also proves a fresh install works.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as s from './schema.ts';
 import { createDb } from './index.ts';
 
-const url = process.env.DATABASE_URL;
-
-test('workspace isolation and cascades', { skip: !url && 'DATABASE_URL not set' }, async () => {
+// With no DATABASE_URL, a throwaway server is started, so this never silently skips.
+test('workspace isolation and cascades', { timeout: 120_000 }, async () => {
+  const server = process.env.DATABASE_URL
+    ? undefined
+    : await new PostgreSqlContainer('pgvector/pgvector:1.0.0-pg18').start();
+  const url = process.env.DATABASE_URL ?? server!.getConnectionUri();
   const name = `meetmind_test_${process.pid}`;
   const admin = new pg.Client({ connectionString: url });
   await admin.connect();
   await admin.query(`CREATE DATABASE ${name}`);
-  const testUrl = new URL(url!);
+  const testUrl = new URL(url);
   testUrl.pathname = name;
   const db = createDb(testUrl.href);
   try {
@@ -85,5 +89,6 @@ test('workspace isolation and cascades', { skip: !url && 'DATABASE_URL not set' 
     await db.$client.end();
     await admin.query(`DROP DATABASE ${name}`);
     await admin.end();
+    await server?.stop();
   }
 });

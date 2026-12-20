@@ -113,6 +113,7 @@ GitHub login is optional: create an OAuth app with the redirect URI `http://loca
 | `docker compose up -d`     | Start Postgres, Redis, storage, Ollama, Mailpit |
 | `pnpm dev`                 | Run web, API, worker and transcriber            |
 | `pnpm test`                | All tests (needs Docker running)                |
+| `pnpm coverage`            | Tests with a line coverage check (at least 70%) |
 | `pnpm lint` / `typecheck`  | Static checks                                   |
 | `pnpm build`               | Production build                                |
 | `pnpm db:generate`         | Write a migration after a schema change         |

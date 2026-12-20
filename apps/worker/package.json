@@ -10,12 +10,14 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "coverage": "vitest run --coverage",
     "embed:all": "tsx --env-file-if-exists=../../.env src/embed-all.ts",
     "llm:check": "tsx --env-file-if-exists=../../.env src/llm-check.ts"
   },
   "devDependencies": {
     "@meetmind/config": "workspace:*",
     "@testcontainers/postgresql": "^12.2.3",
+    "@vitest/coverage-v8": "5.1.2",
     "testcontainers": "^12.2.3",
     "vitest": "^5.1.2"
   },
