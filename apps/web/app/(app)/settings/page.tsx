@@ -4,6 +4,7 @@ import { inviteSchema, memberListSchema } from '@meetmind/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useToast } from '@/components/providers';
 import { apiGet, apiSend, useMe } from '@/lib/api';
 
 const ROLES = ['owner', 'member', 'viewer'];
@@ -13,6 +14,7 @@ export default function SettingsPage() {
   const { data: me } = useMe();
   const owner = me?.workspace.role === 'owner';
   const client = useQueryClient();
+  const toast = useToast();
   const members = useQuery({
     queryKey: ['members'],
     queryFn: () => apiGet('/workspace/members', memberListSchema),
@@ -25,6 +27,7 @@ export default function SettingsPage() {
         `/workspace/members/${userId}`,
         role ? { role } : undefined,
       ),
+    onSuccess: () => toast('Saved.'),
     onSettled: () => client.invalidateQueries({ queryKey: ['members'] }),
   });
   const invite = useMutation({

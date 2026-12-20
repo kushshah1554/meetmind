@@ -4,7 +4,9 @@ import { meetingListSchema } from '@meetmind/shared';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { EmptyState } from '@/components/empty-state';
+import { SampleMeeting } from '@/components/sample-meeting';
 import { Button } from '@/components/ui/button';
+import { SkeletonList } from '@/components/ui/skeleton';
 import { UploadForm } from '@/components/upload-form';
 import { apiGet } from '@/lib/api';
 
@@ -26,7 +28,7 @@ export default function MeetingsPage() {
       <h1 className="mb-4 text-2xl font-semibold">Meetings</h1>
       <UploadForm />
       {isPending ? (
-        <p role="status">Loading meetings…</p>
+        <SkeletonList />
       ) : isError ? (
         <div role="alert" className="space-y-2">
           <p>Could not load your meetings.</p>
@@ -35,11 +37,16 @@ export default function MeetingsPage() {
           </Button>
         </div>
       ) : data.items.length === 0 ? (
-        <EmptyState title="No meetings yet">Upload a recording to get started.</EmptyState>
+        <EmptyState title="No meetings yet" action={<SampleMeeting />}>
+          Upload a recording above, or look around with a short sample meeting first.
+        </EmptyState>
       ) : (
         <ul className="divide-y rounded-lg border">
           {data.items.map((meeting) => (
-            <li key={meeting.id} className="flex justify-between gap-4 px-4 py-3">
+            <li
+              key={meeting.id}
+              className="flex flex-wrap justify-between gap-x-4 gap-y-1 px-4 py-3"
+            >
               <Link href={`/meetings/${meeting.id}`} className="underline-offset-4 hover:underline">
                 {meeting.title}
               </Link>

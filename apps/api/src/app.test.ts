@@ -966,6 +966,7 @@ test('invites, roles and share links; a viewer changes nothing, a stranger sees 
   const email = { subject: 's', body: 'b' };
   const forbidden: [Method, string, object?][] = [
     ['POST', '/meetings', { filename: 'a.mp3', size: 1 }],
+    ['POST', '/meetings/sample'],
     ['POST', `${meetingUrl}/upload-url`],
     ['POST', `${meetingUrl}/upload-complete`],
     ['POST', `${meetingUrl}/parts/summary/regenerate`],
@@ -1027,6 +1028,27 @@ test('invites, roles and share links; a viewer changes nothing, a stranger sees 
   const { user } = (await call(guest.cookie, 'GET', '/me')).json();
   expect((await call(boss.cookie, 'DELETE', `/workspace/members/${user.id}`)).statusCode).toBe(204);
   expect((await call(viewer, 'GET', `${meetingUrl}/transcript`)).statusCode).toBe(404);
+});
+
+test('the sample meeting reads like a real one, with every quote in its transcript', async () => {
+  const me = await newUser('sample@example.com', '203.0.113.140');
+  const made = await app.inject({
+    method: 'POST',
+    url: '/meetings/sample',
+    headers: { cookie: me.cookie, origin: 'http://web.test' },
+  });
+  expect(made.statusCode).toBe(201);
+  const view = (
+    await app.inject({
+      url: `/meetings/${made.json().meetingId}/transcript`,
+      headers: { cookie: me.cookie },
+    })
+  ).json();
+  expect(view).toMatchObject({ status: 'ready', speakers: [{ name: 'Priya' }, { name: 'Sam' }] });
+  const said = view.segments.map((s: { text: string }) => s.text).join(' ');
+  const quotes = [...view.actionItems, ...view.decisions].map((x: { quote: string }) => x.quote);
+  expect(quotes).toHaveLength(5);
+  for (const quote of quotes) expect(said).toContain(quote);
 });
 
 test('the tracker lists what is mine, overdue first, and exports it safely', async () => {

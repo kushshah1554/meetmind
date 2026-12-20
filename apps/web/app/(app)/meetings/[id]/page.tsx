@@ -18,6 +18,7 @@ import { FollowUpEmail } from '@/components/follow-up-email';
 import { ShareMeeting } from '@/components/share-meeting';
 import { StageStepper } from '@/components/stage-stepper';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { Skeleton, SkeletonList } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
 import { apiGet, useMe } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -80,6 +81,7 @@ export default function MeetingPage() {
       progress?.status === 'ready' ||
       progress?.stages.some((s) => s.stage === 'media' && s.status === 'completed') === true,
     staleTime: Infinity, // a new link would restart the player
+    retry: false, // a meeting without audio, such as the sample, says so once
   });
   const player = useRef<HTMLAudioElement>(null);
   const [playingId, setPlayingId] = useState<string>();
@@ -117,13 +119,20 @@ export default function MeetingPage() {
     onSettled: () => client.invalidateQueries({ queryKey }),
   });
 
-  if (isPending) return <p role="status">Loading transcript…</p>;
+  if (isPending) {
+    return (
+      <div className="space-y-4">
+        <Skeleton className="h-8 w-1/2" />
+        <SkeletonList rows={5} />
+      </div>
+    );
+  }
   if (isError) return <p role="alert">Could not load this meeting.</p>;
   const names = new Map(data.speakers.map((s) => [s.id, s.name ?? s.label]));
 
   return (
     <>
-      <div className="mb-4 flex items-center justify-between gap-4">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold">{data.title}</h1>
         <a
           href={`/api/meetings/${encodeURIComponent(id)}/export`}
@@ -178,7 +187,7 @@ export default function MeetingPage() {
           )}
         </section>
       )}
-      <div role="tablist" aria-label="Meeting" className="mb-4 flex gap-1 border-b">
+      <div role="tablist" aria-label="Meeting" className="mb-4 flex gap-1 overflow-x-auto border-b">
         {TABS.filter(([key]) => key !== 'share' || !viewer).map(([key, label]) => {
           const count =
             key === 'actions'
@@ -195,7 +204,7 @@ export default function MeetingPage() {
               aria-selected={tab === key}
               aria-controls="tab-panel"
               className={cn(
-                '-mb-px border-b-2 px-3 py-2 text-sm',
+                '-mb-px shrink-0 border-b-2 px-3 py-2 text-sm',
                 tab === key
                   ? 'border-primary font-semibold'
                   : 'border-transparent text-muted-foreground',

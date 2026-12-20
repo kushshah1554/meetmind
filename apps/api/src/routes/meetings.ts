@@ -71,6 +71,23 @@ export const meetingRoutes: FastifyPluginAsyncZod<{
   );
 
   app.post(
+    '/meetings/sample',
+    {
+      preHandler: writer,
+      schema: {
+        tags: ['meetings'],
+        summary: 'Add a short sample meeting to look around with',
+        response: { 201: z.object({ meetingId: z.string() }) },
+      },
+    },
+    async (request, reply) => {
+      const meetingId = await meetings.createSample(request.workspaceId, request.user.id);
+      await refresh(request, meetingId);
+      return reply.code(201).send({ meetingId });
+    },
+  );
+
+  app.post(
     '/meetings/:id/upload-url',
     {
       preHandler: writer,

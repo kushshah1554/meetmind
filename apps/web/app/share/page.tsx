@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { AudioPlayer } from '@/components/audio-player';
 import { clock, Evidence } from '@/components/evidence';
+import { SkeletonList } from '@/components/ui/skeleton';
 import { apiSend } from '@/lib/api';
 
 export default function SharePage() {
@@ -32,12 +33,13 @@ export default function SharePage() {
         {error.message}
       </p>
     );
-  if (!data)
+  if (!data) {
     return (
-      <p className="p-6" role="status">
-        Loading…
-      </p>
+      <main className="mx-auto max-w-3xl p-6">
+        <SkeletonList rows={5} />
+      </main>
     );
+  }
   const names = new Map(data.speakers.map((s) => [s.id, s.name ?? s.label]));
   const seek = data.audio
     ? (ms: number) => {

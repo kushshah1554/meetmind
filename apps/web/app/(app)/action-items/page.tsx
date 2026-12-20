@@ -7,7 +7,9 @@ import { useState } from 'react';
 import { EmptyState } from '@/components/empty-state';
 import { clock } from '@/components/evidence';
 import { MomentPlayer } from '@/components/moment-player';
+import { SampleMeeting } from '@/components/sample-meeting';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { SkeletonList } from '@/components/ui/skeleton';
 import { apiGet, apiSend, useMe } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
@@ -80,11 +82,11 @@ export default function ActionItemsPage() {
           Calendar (.ics)
         </a>
       </div>
-      {items.isPending && <p role="status">Loading…</p>}
+      {items.isPending && <SkeletonList />}
       {items.isError && <p role="alert">Could not load the action items.</p>}
       {tick.isError && <p role="alert">{tick.error.message}</p>}
       {items.data?.items.length === 0 && (
-        <EmptyState title="Nothing here">
+        <EmptyState title="Nothing here" action={!mine && status === 'open' && <SampleMeeting />}>
           {mine
             ? `Items are yours when their owner is ${me?.user.name ?? 'your name'} or your first name. Try Everyone's.`
             : 'No action items match.'}

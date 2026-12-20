@@ -19,6 +19,7 @@ import {
 import { forWorkspace } from './scope.js';
 import type { editActionItemSchema, MeetingStatus } from '@meetmind/shared';
 import type { z } from 'zod';
+import { SAMPLE } from '../services/sample.js';
 import { PARTS, type Part, STAGES, type StageData } from '@meetmind/shared/queue';
 
 type NewUpload = {
@@ -106,6 +107,69 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
         .limit(500)
     );
   },
+
+  /** Adds the sample meeting, ready to read, with nothing to process. */
+  createSample: (workspaceId: string, createdBy: string) =>
+    db.transaction(async (tx) => {
+      const [meeting] = await tx
+        .insert(meetings)
+        .values({
+          workspaceId,
+          createdBy,
+          title: SAMPLE.title,
+          status: 'ready',
+          durationMs: SAMPLE.durationMs,
+        })
+        .returning({ id: meetings.id });
+      const ids = { workspaceId, meetingId: meeting!.id };
+      const people = await tx
+        .insert(speakers)
+        .values(
+          SAMPLE.speakers.map((displayName, i) => ({
+            ...ids,
+            label: `SPEAKER_0${i}`,
+            displayName,
+          })),
+        )
+        .returning();
+      // Returned in the order given.
+      const who = (i: number) => people[i]!.id;
+      await tx.insert(transcriptSegments).values(
+        SAMPLE.segments.map(([speaker, startMs, endMs, text]) => ({
+          ...ids,
+          speakerId: who(speaker),
+          startMs,
+          endMs,
+          text,
+        })),
+      );
+      await tx
+        .insert(summaries)
+        .values({ ...ids, promptVersion: 'sample', content: SAMPLE.summary });
+      await tx.insert(actionItems).values(
+        SAMPLE.actions.map((a) => ({
+          ...ids,
+          task: a.task,
+          ownerSpeakerId: who(a.speaker),
+          dueDate: new Date(Date.now() + a.days * 86_400_000).toISOString().slice(0, 10),
+          sourceMs: a.ms,
+          evidenceQuote: a.quote,
+          verified: true,
+        })),
+      );
+      await tx.insert(decisions).values(
+        SAMPLE.decisions.map((d) => ({
+          ...ids,
+          kind: d.kind,
+          text: d.text,
+          decidedBy: d.by,
+          sourceMs: d.ms,
+          evidenceQuote: d.quote,
+          verified: true,
+        })),
+      );
+      return meeting!.id;
+    }),
 
   createUpload: ({ meetingId: id, workspaceId, createdBy, title, ...file }: NewUpload) =>
     db.transaction(async (tx) => {

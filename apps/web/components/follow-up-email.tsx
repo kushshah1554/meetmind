@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { askRequest, serverEvents } from '@/components/ask-meeting';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useToast } from '@/components/providers';
 import { apiGet } from '@/lib/api';
 
 type Text = { subject: string; body: string };
@@ -25,6 +26,7 @@ export function FollowUpEmail({ meetingId }: { meetingId: string }) {
   const [chosen, setChosen] = useState<string>();
   // What the person has typed, until it is saved or discarded.
   const [edited, setEdited] = useState<Text>();
+  const toast = useToast();
   const request = useRef<AbortController>(null);
   useEffect(() => () => request.current?.abort(), []);
   const shown = drafts.data?.items.find((d) => d.id === chosen) ?? drafts.data?.items[0];
@@ -52,7 +54,10 @@ export function FollowUpEmail({ meetingId }: { meetingId: string }) {
       const response = await askRequest(path, body, new AbortController().signal);
       return ((await response.json()) as EmailDraft).id;
     },
-    onSuccess: show,
+    onSuccess: (id) => {
+      toast('Saved as a new version.');
+      return show(id);
+    },
   });
   const other = useMutation({
     mutationFn: async (action: 'copy' | 'send') => {
@@ -64,9 +69,9 @@ export function FollowUpEmail({ meetingId }: { meetingId: string }) {
       await askRequest(`${path}/send-test`, { subject, body }, new AbortController().signal);
       return 'Sent to your own address.';
     },
+    onSuccess: toast,
   });
   const change = (part: Partial<Text>) => {
-    other.reset();
     setEdited({ subject: text!.subject, body: text!.body, ...part });
   };
   const failed = generate.error ?? save.error ?? other.error;
@@ -163,11 +168,6 @@ export function FollowUpEmail({ meetingId }: { meetingId: string }) {
             >
               Send test to me
             </Button>
-            {other.data && (
-              <span role="status" className="text-sm">
-                {other.data}
-              </span>
-            )}
           </div>
         </>
       )}

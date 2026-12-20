@@ -37,6 +37,8 @@ Working now:
   with expiry and optionally without audio
 - An action item page across meetings: yours or everyone's, overdue first, each playable from its
   source moment, with CSV and calendar (`.ics`) export
+- A sample meeting to try without uploading, `/` to jump to search, light and dark themes, and a
+  layout that works on a phone
 - Optional reranking (`RERANK=true`) and short-lived caching; see [latency](docs/performance.md)
 
 See the [product requirements](docs/PRD.md).

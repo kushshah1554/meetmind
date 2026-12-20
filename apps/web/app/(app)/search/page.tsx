@@ -61,9 +61,11 @@ export default function SearchPage() {
       >
         <div className="flex gap-2">
           <Input
+            id="search-q"
             type="search"
             name="q"
             required
+            autoFocus
             maxLength={200}
             aria-label="Search meetings"
             placeholder='Budget concerns, "Kathmandu office", INV-2041'
