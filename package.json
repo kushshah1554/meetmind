@@ -12,6 +12,7 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "coverage": "turbo run coverage",
+    "e2e": "pnpm --filter @meetmind/e2e e2e",
     "format": "prettier --write .",
     "prepare": "husky",
     "llm:check": "pnpm --filter @meetmind/worker llm:check",

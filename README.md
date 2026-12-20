@@ -108,16 +108,19 @@ GitHub login is optional: create an OAuth app with the redirect URI `http://loca
 
 ## Commands
 
-| Command                    | What it does                                    |
-| -------------------------- | ----------------------------------------------- |
-| `docker compose up -d`     | Start Postgres, Redis, storage, Ollama, Mailpit |
-| `pnpm dev`                 | Run web, API, worker and transcriber            |
-| `pnpm test`                | All tests (needs Docker running)                |
-| `pnpm coverage`            | Tests with a line coverage check (at least 70%) |
-| `pnpm lint` / `typecheck`  | Static checks                                   |
-| `pnpm build`               | Production build                                |
-| `pnpm db:generate`         | Write a migration after a schema change         |
-| `pnpm db:migrate` / `seed` | Apply migrations / add demo data                |
+| Command                    | What it does                                     |
+| -------------------------- | ------------------------------------------------ |
+| `docker compose up -d`     | Start Postgres, Redis, storage, Ollama, Mailpit  |
+| `pnpm dev`                 | Run web, API, worker and transcriber             |
+| `pnpm test`                | All tests (needs Docker running)                 |
+| `pnpm coverage`            | Tests with a line coverage check (at least 70%)  |
+| `pnpm e2e`                 | Sign up, upload, ask and email in a real browser |
+| `pnpm lint` / `typecheck`  | Static checks                                    |
+| `pnpm build`               | Production build                                 |
+| `pnpm db:generate`         | Write a migration after a schema change          |
+| `pnpm db:migrate` / `seed` | Apply migrations / add demo data                 |
+
+`pnpm e2e` needs the Docker services up and Chrome installed. It runs the app on its own ports, with its own database, queue and bucket, a real Whisper `tiny` and a fake language model, so it never touches your data. CI runs it too (`.github/workflows/ci.yml`).
 
 ## Layout
 

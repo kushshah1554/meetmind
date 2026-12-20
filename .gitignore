@@ -36,3 +36,5 @@ test-data/
 *.bin
 
 .DS_Store
+playwright-report/
+test-results/
