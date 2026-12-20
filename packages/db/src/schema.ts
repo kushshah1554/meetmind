@@ -407,3 +407,22 @@ export const qaMessages = pgTable(
     index().on(t.workspaceId, t.createdAt),
   ],
 );
+
+/** Every generated or saved follow-up email: the rows of a meeting are its version history. */
+export const emailDrafts = pgTable(
+  'email_drafts',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    meetingId: uuid().notNull(),
+    tone: text().notNull(),
+    subject: text().notNull(),
+    body: text().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    inMeeting(t),
+    index().on(t.meetingId, t.createdAt),
+    index().on(t.workspaceId, t.createdAt),
+  ],
+);

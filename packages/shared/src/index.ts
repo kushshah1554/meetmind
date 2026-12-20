@@ -241,3 +241,26 @@ export const threadSchema = z.object({
     }),
   ),
 });
+
+export const EMAIL_TONES = ['formal', 'friendly', 'brief'] as const;
+export const generateEmailSchema = z.object({ tone: z.enum(EMAIL_TONES) });
+export const emailSchema = z.object({
+  // One line, so it cannot add headers to the message.
+  subject: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .regex(/^[^\r\n]*$/),
+  body: z.string().trim().min(1).max(20_000),
+});
+export const saveEmailSchema = emailSchema.extend({ tone: z.enum(EMAIL_TONES) });
+export const emailDraftSchema = saveEmailSchema.extend({ id: z.uuid(), createdAt: z.string() });
+export type EmailDraft = z.infer<typeof emailDraftSchema>;
+/** Newest first. */
+export const emailDraftsSchema = z.object({ items: z.array(emailDraftSchema) });
+export const emailEventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('draft'), draft: emailDraftSchema }),
+  z.object({ type: z.literal('error'), message: z.string() }),
+]);
+export type EmailEvent = z.infer<typeof emailEventSchema>;

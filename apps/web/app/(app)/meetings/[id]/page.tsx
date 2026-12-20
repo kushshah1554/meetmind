@@ -14,6 +14,7 @@ import { AskMeeting } from '@/components/ask-meeting';
 import { AudioPlayer } from '@/components/audio-player';
 import { EmptyState } from '@/components/empty-state';
 import { clock, Evidence } from '@/components/evidence';
+import { FollowUpEmail } from '@/components/follow-up-email';
 import { StageStepper } from '@/components/stage-stepper';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -32,6 +33,7 @@ const TABS = [
   ['decisions', 'Decisions'],
   ['transcript', 'Transcript'],
   ['ask', 'Ask'],
+  ['email', 'Email'],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -204,7 +206,7 @@ export default function MeetingPage() {
         })}
       </div>
       <div role="tabpanel" id="tab-panel" aria-labelledby={`tab-${tab}`}>
-        {tab !== 'transcript' && tab !== 'ask' && (
+        {tab !== 'transcript' && tab !== 'ask' && tab !== 'email' && (
           <p className="mb-4 text-xs text-muted-foreground">
             AI-generated, may contain errors. Click a time to hear it.
           </p>
@@ -215,6 +217,10 @@ export default function MeetingPage() {
             AI-generated, may contain errors. Click a source to hear it.
           </p>
           <AskMeeting key={id} meetingId={id} seek={seek} />
+        </div>
+        {/* Kept mounted too: writing takes a while, and edits may be unsaved. */}
+        <div hidden={tab !== 'email'}>
+          <FollowUpEmail key={id} meetingId={id} />
         </div>
         {tab === 'summary' && !data.summary && (
           <EmptyState title="No summary yet">It appears here once the analysis is done.</EmptyState>

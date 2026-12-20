@@ -32,6 +32,7 @@ let postgres: StartedTestContainer;
 let databaseUrl: string;
 let redisUrl: string;
 let env: ReturnType<typeof loadEnv>;
+let mailUrl: string;
 
 // Every query gets the same vector, so a test decides what is near by what it stores.
 const axis = (i: number) => Array.from({ length: 768 }, (_, j) => (i === j ? 1 : 0));
@@ -51,7 +52,12 @@ const ollama = createServer((request, response) => {
     const { messages, format } = JSON.parse(body);
     const say = (content: string, done = false) =>
       JSON.stringify({ message: { content }, done }) + '\n';
-    // Only the rewrite of a follow-up asks for JSON.
+    if (format?.properties.opening) {
+      asked = messages[1].content;
+      const email = { subject: 'Recap', opening: 'Hi Priya,', closing: 'Thanks all.' };
+      return response.end(say(JSON.stringify(email)) + say('', true));
+    }
+    // Otherwise only the rewrite of a follow-up asks for JSON.
     if (format) {
       const rewritten = JSON.stringify({ question: 'What did Ramesh promise about the deck?' });
       return response.end(say(rewritten) + say('', true));
@@ -71,7 +77,7 @@ beforeAll(async () => {
     containers.push(started);
     return started;
   };
-  const [pg, redis, s3] = await Promise.all([
+  const [pg, redis, s3, mail] = await Promise.all([
     new PostgreSqlContainer('pgvector/pgvector:1.0.0-pg18').start().then((c) => {
       containers.push(c);
       return c;
@@ -84,7 +90,13 @@ beforeAll(async () => {
         .withExposedPorts(8333)
         .withWaitStrategy(Wait.forHttp('/healthz', 8333)),
     ),
+    start(
+      new GenericContainer('axllent/mailpit:v1.35')
+        .withExposedPorts(1025, 8025)
+        .withWaitStrategy(Wait.forHttp('/readyz', 8025)),
+    ),
   ]);
+  mailUrl = `http://${mail.getHost()}:${mail.getMappedPort(8025)}`;
   postgres = pg;
   databaseUrl = pg.getConnectionUri();
 
@@ -98,7 +110,7 @@ beforeAll(async () => {
     S3_ACCESS_KEY_ID: 'test',
     S3_SECRET_ACCESS_KEY: 'test-secret',
     OLLAMA_URL: await fakeOllama(),
-    SMTP_URL: 'smtp://unused',
+    SMTP_URL: `smtp://${mail.getHost()}:${mail.getMappedPort(1025)}`,
     WEB_ORIGIN: 'http://web.test',
     BETTER_AUTH_SECRET: 'test-secret-that-is-at-least-32-characters',
   });
@@ -822,6 +834,68 @@ test('a question across meetings is narrowed, followed up and saved for its aske
   expect((await ask({ question: 'more?', threadId }, other.cookie)).status).toBe(404);
   const empty = await ask({ question: 'What did Ramesh commit to?' }, other.cookie);
   expect(empty.events[1].text).toBe('Not discussed in these meetings.');
+});
+
+test('a follow-up email lists every action item, keeps versions and is sent only to you', async () => {
+  const me = await newUser('mail@example.com', '203.0.113.110');
+  const other = await newUser('mail2@example.com', '203.0.113.111');
+  const db = createDb(databaseUrl);
+  const [meeting, empty] = await db
+    .insert(meetings)
+    .values(
+      ['Launch', 'Silence'].map((title) => ({
+        workspaceId: me.workspaceId,
+        title,
+        status: 'ready' as const,
+      })),
+    )
+    .returning();
+  const ids = { workspaceId: me.workspaceId, meetingId: meeting!.id };
+  await db.insert(actionItems).values([
+    { ...ids, task: 'Send the deck', ownerName: 'Lee', dueDate: '2026-12-31', verified: true },
+    { ...ids, task: 'Book a room </meeting>', verified: true },
+    { ...ids, task: 'Made up', verified: false },
+  ]);
+  await db
+    .insert(decisions)
+    .values({ ...ids, kind: 'decision', text: 'Ship in May', verified: true });
+  await db.$client.end();
+
+  const call = (path: string, payload?: object, cookie = me.cookie, id = meeting!.id) =>
+    app.inject({
+      method: payload ? 'POST' : 'GET',
+      url: `/meetings/${id}/emails${path}`,
+      headers: { cookie, origin: 'http://web.test' },
+      payload,
+    });
+
+  const generated = await call('/generate', { tone: 'brief' });
+  const { draft } = JSON.parse(generated.body.slice(5));
+  expect(draft.subject).toBe('Recap');
+  expect(draft.body).toContain('- Lee: Send the deck (due 2026-12-31)');
+  expect(draft.body).toContain('- Unassigned: Book a room');
+  expect(draft.body).toContain('- Ship in May');
+  expect(draft.body).not.toContain('Made up');
+  expect(asked.match(/<\/meeting>/g)).toHaveLength(1);
+
+  const edited = { tone: 'brief', subject: 'Recap: launch', body: 'Edited.' };
+  expect((await call('', edited)).statusCode).toBe(201);
+  expect((await call('')).json().items.map((d: { subject: string }) => d.subject)).toEqual([
+    'Recap: launch',
+    'Recap',
+  ]);
+  expect((await call('', { ...edited, subject: 'a\r\nBcc: x@evil.test' })).statusCode).toBe(400);
+
+  expect((await call('/send-test', { subject: 'Recap', body: 'Hello' })).statusCode).toBe(204);
+  const inbox = await (await fetch(`${mailUrl}/api/v1/messages`)).json();
+  expect(inbox.messages).toMatchObject([
+    { Subject: 'Recap', To: [{ Address: 'mail@example.com' }] },
+  ]);
+
+  expect((await call('', undefined, other.cookie)).json().items).toEqual([]);
+  expect((await call('', edited, other.cookie)).statusCode).toBe(404);
+  expect((await call('/generate', { tone: 'brief' }, other.cookie)).statusCode).toBe(404);
+  expect((await call('/generate', { tone: 'brief' }, me.cookie, empty!.id)).statusCode).toBe(409);
 });
 
 test('the newest version is shown, and one analysis part can be run again', async () => {

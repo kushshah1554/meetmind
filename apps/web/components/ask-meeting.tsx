@@ -2,6 +2,7 @@
 
 import { askEventSchema, type AskEvent } from '@meetmind/shared';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { z } from 'zod';
 import { clock } from '@/components/evidence';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -60,20 +61,25 @@ export async function askRequest(path: string, body: object, signal: AbortSignal
   if (response.status === 401) window.location.assign('/login');
   if (!response.ok) {
     const problem = (await response.json().catch(() => ({}))) as { detail?: string };
-    throw new Error(problem.detail ?? `Could not ask (${response.status})`);
+    throw new Error(problem.detail ?? `The request failed (${response.status})`);
   }
   return response;
 }
 
 /** The events of an answer. EventSource cannot POST, so they are read from the body. */
-export async function* askEvents(response: Response) {
+export const askEvents = (response: Response) => serverEvents(response, askEventSchema);
+
+export async function* serverEvents<T extends z.ZodType>(
+  response: Response,
+  schema: T,
+): AsyncGenerator<z.infer<T>> {
   let buffered = '';
   for await (const piece of response.body!.pipeThrough(new TextDecoderStream())) {
     const events = (buffered + piece).split('\n\n');
     buffered = events.pop()!;
     for (const line of events) {
       if (!line.startsWith('data:')) continue; // a ping
-      yield askEventSchema.parse(JSON.parse(line.slice(5)));
+      yield schema.parse(JSON.parse(line.slice(5)));
     }
   }
 }

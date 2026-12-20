@@ -9,7 +9,7 @@ import type { WorkspaceRepository } from '../repositories/workspaces.js';
 import { requireAuth } from '../require-auth.js';
 import type { AnswerService, Turn } from '../services/answer.js';
 import { parseFilters } from '../services/filters.js';
-import { streamAnswer } from './event-stream.js';
+import { streamEvents } from './event-stream.js';
 
 const NOTHING = 'Not discussed in these meetings.';
 /** Three questions and their answers. */
@@ -43,7 +43,7 @@ export const askRoutes: FastifyPluginAsyncZod<{
       if (!past) throw httpError(404, 'No such conversation');
       const history: Turn[] = past.slice(-HISTORY);
 
-      await streamAnswer(request, reply, async function* (signal) {
+      await streamEvents(request, reply, async function* (signal) {
         const asked = { workspaceId: owner.workspaceId, question };
         const alone = await answers.standalone(asked, history, signal).catch((err) => {
           signal.throwIfAborted();

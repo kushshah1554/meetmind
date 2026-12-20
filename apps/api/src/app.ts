@@ -24,15 +24,19 @@ import { meetingRepository } from './repositories/meetings.js';
 import { qaRepository } from './repositories/qa.js';
 import { searchRepository } from './repositories/search.js';
 import { workspaceRepository } from './repositories/workspaces.js';
+import { emailRepository } from './repositories/emails.js';
 import { adminRoutes } from './routes/admin.js';
 import { askRoutes } from './routes/ask.js';
 import { authRoutes } from './routes/auth.js';
+import { emailRoutes } from './routes/emails.js';
 import { healthRoutes } from './routes/health.js';
 import { meRoutes } from './routes/me.js';
 import { meetingRoutes } from './routes/meetings.js';
 import { searchRoutes } from './routes/search.js';
 import { answerService } from './services/answer.js';
 import { redisCache } from './services/cache.js';
+import { emailWriter } from './services/email.js';
+import { mailer } from './services/mailer.js';
 import { playbackService } from './services/playback.js';
 import { progressFeed } from './services/progress.js';
 import { queryEmbedder } from './services/query-embedding.js';
@@ -133,9 +137,19 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
     rerank: env.RERANK ? reranker(env.TRANSCRIBER_URL) : undefined,
     onRerankError: (err) => app.log.warn({ err }, 'results not reranked'),
   });
-  const answers = answerService(llmFromEnv(env, db));
+  const llm = llmFromEnv(env, db);
+  const answers = answerService(llm);
   await app.register(searchRoutes, { auth, workspaces, search, answers });
   await app.register(askRoutes, { auth, workspaces, search, answers, qa: qaRepository(db) });
+
+  await app.register(emailRoutes, {
+    auth,
+    workspaces,
+    meetings,
+    emails: emailRepository(db),
+    write: emailWriter(llm),
+    send: mailer(env.SMTP_URL),
+  });
 
   await app.register(adminRoutes, {
     auth,

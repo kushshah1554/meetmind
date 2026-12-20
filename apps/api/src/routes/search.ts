@@ -6,7 +6,7 @@ import { httpError } from '../problem.js';
 import type { SearchRepository } from '../repositories/search.js';
 import type { WorkspaceRepository } from '../repositories/workspaces.js';
 import { requireAuth } from '../require-auth.js';
-import { streamAnswer } from './event-stream.js';
+import { streamEvents } from './event-stream.js';
 import type { AnswerService } from '../services/answer.js';
 
 export const searchRoutes: FastifyPluginAsyncZod<{
@@ -54,7 +54,7 @@ export const searchRoutes: FastifyPluginAsyncZod<{
       // Also the answer for another workspace's meeting: it has nothing to show here.
       if (!excerpts.length) throw httpError(404, 'This meeting has no transcript to ask about yet');
 
-      await streamAnswer(request, reply, (signal) =>
+      await streamEvents(request, reply, (signal) =>
         answers.answer({ ...ids, question }, excerpts, signal),
       );
     },
