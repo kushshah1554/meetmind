@@ -26,6 +26,7 @@ import { searchRepository } from './repositories/search.js';
 import { sharingRepository } from './repositories/sharing.js';
 import { workspaceRepository } from './repositories/workspaces.js';
 import { emailRepository } from './repositories/emails.js';
+import { actionItemRoutes } from './routes/action-items.js';
 import { adminRoutes } from './routes/admin.js';
 import { askRoutes } from './routes/ask.js';
 import { authRoutes } from './routes/auth.js';
@@ -160,6 +161,8 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
     playback,
     sharing: sharingRepository(db),
   });
+
+  await app.register(actionItemRoutes, { auth, workspaces, meetings });
 
   await app.register(adminRoutes, {
     auth,

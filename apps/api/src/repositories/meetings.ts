@@ -6,10 +6,12 @@ import {
   notInArray,
   desc,
   eq,
+  inArray,
   mediaFiles,
   meetings,
   processingJobs,
   speakers,
+  sql,
   summaries,
   transcriptSegments,
   type createDb,
@@ -51,6 +53,59 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
       .where(forWorkspace(workspaceId)(meetings))
       .orderBy(desc(meetings.createdAt))
       .limit(100),
+
+  /**
+   * The action items of every meeting, open before done and earliest due first, so that what
+   * is overdue leads. `owners` keeps only those assigned to one of these names, lower case.
+   */
+  trackedItems(workspaceId: string, status: 'open' | 'done' | 'all', owners?: string[]) {
+    const owner = sql<
+      string | null
+    >`coalesce(${speakers.displayName}, ${speakers.label}, ${actionItems.ownerName})`;
+    return (
+      db
+        .select({
+          id: actionItems.id,
+          meetingId: actionItems.meetingId,
+          meetingTitle: meetings.title,
+          task: actionItems.task,
+          owner,
+          dueDate: actionItems.dueDate,
+          priority: actionItems.priority,
+          status: actionItems.status,
+          timeMs: actionItems.sourceMs,
+          quote: actionItems.evidenceQuote,
+        })
+        .from(actionItems)
+        .innerJoin(meetings, eq(meetings.id, actionItems.meetingId))
+        .leftJoin(speakers, eq(speakers.id, actionItems.ownerSpeakerId))
+        // As on the meeting page: only the version of the items that was last saved.
+        .leftJoin(
+          processingJobs,
+          and(
+            eq(processingJobs.meetingId, actionItems.meetingId),
+            eq(processingJobs.stage, 'actions'),
+          ),
+        )
+        .where(
+          forWorkspace(workspaceId)(
+            actionItems,
+            eq(actionItems.verified, true),
+            sql`${actionItems.version} = coalesce(${processingJobs.version}, 1)`,
+            status === 'all' ? undefined : eq(actionItems.status, status),
+            owners ? inArray(sql`lower(${owner})`, owners) : undefined,
+          ),
+        )
+        .orderBy(
+          asc(actionItems.status),
+          sql`${actionItems.dueDate} asc nulls last`,
+          desc(meetings.createdAt),
+          actionItems.id,
+        )
+        // shortcut: first 500, no pagination; add a cursor when a workspace can have more.
+        .limit(500)
+    );
+  },
 
   createUpload: ({ meetingId: id, workspaceId, createdBy, title, ...file }: NewUpload) =>
     db.transaction(async (tx) => {

@@ -35,6 +35,8 @@ Working now:
   history, Copy, `mailto:` and a test send to yourself
 - Invite people to a workspace as members or viewers, and share one meeting read only by link,
   with expiry and optionally without audio
+- An action item page across meetings: yours or everyone's, overdue first, each playable from its
+  source moment, with CSV and calendar (`.ics`) export
 - Optional reranking (`RERANK=true`) and short-lived caching; see [latency](docs/performance.md)
 
 See the [product requirements](docs/PRD.md).

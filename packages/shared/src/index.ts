@@ -303,3 +303,26 @@ export const sharedMeetingSchema = transcriptViewSchema
     segments: true,
   })
   .extend({ audio: meetingAudioSchema.nullable(), expiresAt: z.string() });
+
+export const trackerQuerySchema = z.object({
+  status: z.enum(['open', 'done', 'all']).default('open'),
+  /** Only what is assigned to the person asking. */
+  mine: z.stringbool().default(true),
+});
+export const trackerSchema = z.object({
+  items: z.array(
+    z.object({
+      id: z.string(),
+      meetingId: z.string(),
+      meetingTitle: z.string(),
+      task: z.string(),
+      owner: z.string().nullable(),
+      dueDate: z.string().nullable(),
+      priority: z.string().nullable(),
+      status: z.enum(['open', 'done']),
+      timeMs: z.number().nullable(),
+      quote: z.string().nullable(),
+    }),
+  ),
+});
+export type TrackedItem = z.infer<typeof trackerSchema>['items'][number];

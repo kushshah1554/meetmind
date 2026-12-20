@@ -1029,6 +1029,58 @@ test('invites, roles and share links; a viewer changes nothing, a stranger sees 
   expect((await call(viewer, 'GET', `${meetingUrl}/transcript`)).statusCode).toBe(404);
 });
 
+test('the tracker lists what is mine, overdue first, and exports it safely', async () => {
+  const me = await newUser('track@example.com', '203.0.113.130');
+  const other = await newUser('track2@example.com', '203.0.113.131');
+  const db = createDb(databaseUrl);
+  const [meeting] = await db
+    .insert(meetings)
+    .values({ workspaceId: me.workspaceId, title: 'Sync', status: 'ready' })
+    .returning();
+  const ids = { workspaceId: me.workspaceId, meetingId: meeting!.id };
+  const [speaker] = await db
+    .insert(speakers)
+    .values({ ...ids, label: 'SPEAKER_00', displayName: 'Ada' })
+    .returning();
+  const item = { ...ids, verified: true, ownerName: 'ada' };
+  await db.insert(actionItems).values([
+    { ...item, task: 'Undated' },
+    { ...item, task: 'Later', dueDate: '2099-01-01', ownerName: null, ownerSpeakerId: speaker!.id },
+    { ...item, task: '=HYPERLINK("x"), then; rest', dueDate: '2020-01-01' },
+    { ...item, task: 'Finished', dueDate: '2019-01-01', status: 'done' },
+    { ...item, task: 'Theirs', ownerName: 'Lee' },
+    { ...item, task: 'Unchecked', verified: false },
+    { ...item, task: 'Old version', version: 2 },
+  ]);
+  await db.$client.end();
+
+  const get = (url: string, cookie = me.cookie) => app.inject({ url, headers: { cookie } });
+  const tasks = async (query: string, cookie = me.cookie) =>
+    (await get(`/action-items${query}`, cookie)).json().items.map((i: { task: string }) => i.task);
+  const open = ['=HYPERLINK("x"), then; rest', 'Later', 'Undated'];
+  // The signed-up name is Ada.
+  expect(await tasks('')).toEqual(open);
+  expect(await tasks('?status=done')).toEqual(['Finished']);
+  expect(await tasks('?status=all&mine=false')).toEqual([
+    open[0],
+    'Later',
+    ...(await tasks('?mine=false')).slice(2),
+    'Finished',
+  ]);
+  expect(await tasks('?mine=false')).toContain('Theirs');
+  expect(await tasks('?status=all&mine=false', other.cookie)).toEqual([]);
+  expect((await app.inject('/action-items')).statusCode).toBe(401);
+
+  const csv = await get('/action-items/export?format=csv');
+  expect(csv.headers['content-disposition']).toContain('action-items.csv');
+  expect(csv.body).toContain(`"'=HYPERLINK(""x""), then; rest","ada","2020-01-01"`);
+
+  const ics = (await get('/action-items/export?format=ics')).body;
+  expect(ics).toContain('DTSTART;VALUE=DATE:20200101\r\n');
+  expect(ics).toContain('SUMMARY:=HYPERLINK("x")\\, then\\; rest\r\n');
+  expect(ics.match(/BEGIN:VEVENT/g)).toHaveLength(2); // the undated one has no day to go on
+});
+
 test('the newest version is shown, and one analysis part can be run again', async () => {
   const me = await newUser('parts@example.com', '203.0.113.70');
   const other = await newUser('parts2@example.com', '203.0.113.71');
