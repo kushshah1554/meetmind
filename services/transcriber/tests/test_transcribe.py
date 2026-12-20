@@ -70,3 +70,21 @@ def test_diarize_is_off_unless_a_model_loaded(client: TestClient) -> None:
         assert client.post("/diarize", json={"storage_key": f"{PREFIX}/raw"}).status_code == 422
     finally:
         main.app.state.diarizer = None
+
+
+def test_rerank_scores_each_document_and_loads_the_model_once(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loaded = []
+
+    def fake():
+        loaded.append(1)
+        return lambda query, documents: [float(query in text) for text in documents]
+
+    monkeypatch.setattr(main, "load_reranker", fake)
+    for _ in range(2):
+        response = client.post("/rerank", json={"query": "pay", "documents": ["pay it", "no"]})
+        assert response.json() == {"scores": [1.0, 0.0]}
+    assert loaded == [1]
+    too_many = {"query": "q", "documents": ["x"] * 21}
+    assert client.post("/rerank", json=too_many).status_code == 422

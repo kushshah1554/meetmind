@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager, contextmanager
 from typing import Annotated
 
 import boto3
+import numpy as np
 from botocore.config import Config
 from botocore.exceptions import ClientError
 from fastapi import FastAPI, HTTPException, Request
@@ -48,6 +49,37 @@ def load_diarizer():
     return turns
 
 
+RERANK_MODEL = "BAAI/bge-reranker-base"
+
+
+def load_reranker():
+    """How well each text answers a query. The first call downloads about 1.1 GB."""
+    import onnxruntime
+    from huggingface_hub import hf_hub_download
+    from tokenizers import Tokenizer
+
+    session = onnxruntime.InferenceSession(
+        hf_hub_download(RERANK_MODEL, "onnx/model.onnx"), providers=["CPUExecutionProvider"]
+    )
+    tokenizer = Tokenizer.from_file(hf_hub_download(RERANK_MODEL, "tokenizer.json"))
+    tokenizer.enable_truncation(512)
+    tokenizer.enable_padding(pad_id=1, pad_token="<pad>")
+
+    def score(query: str, documents: list[str]) -> list[float]:
+        scores: list[float] = []
+        # A few at a time, to keep memory low.
+        for i in range(0, len(documents), 4):
+            batch = tokenizer.encode_batch([(query, text) for text in documents[i : i + 4]])
+            inputs = {
+                "input_ids": np.array([e.ids for e in batch], dtype=np.int64),
+                "attention_mask": np.array([e.attention_mask for e in batch], dtype=np.int64),
+            }
+            scores += session.run(None, inputs)[0][:, 0].tolist()
+        return scores
+
+    return score
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Loaded once: it takes seconds and a lot of memory. The first run downloads it.
@@ -66,12 +98,16 @@ async def lifespan(app: FastAPI):
     )
     app.state.bucket = os.environ["S3_BUCKET"]
     app.state.diarizer = load_diarizer() if os.getenv("DIARIZE") == "true" else None
+    # Loaded on first use: most installs leave reranking off.
+    app.state.reranker = None
     yield
 
 
 app = FastAPI(title="MeetMind transcriber", lifespan=lifespan)
 # One transcription at a time: each already uses every core, and memory is tight.
 busy = threading.Lock()
+# Its own lock, so that a search never waits for a transcription to finish.
+reranking = threading.Lock()
 
 
 class TranscribeRequest(BaseModel):
@@ -189,3 +225,23 @@ def diarize(body: DiarizeRequest, request: Request) -> Diarization:
             for start, end, speaker in turns
         ]
     )
+
+
+class RerankRequest(BaseModel):
+    query: Annotated[str, Field(min_length=1, max_length=1000)]
+    documents: Annotated[
+        list[Annotated[str, Field(max_length=8000)]], Field(min_length=1, max_length=20)
+    ]
+
+
+class Scores(BaseModel):
+    scores: list[float]
+
+
+@app.post("/rerank")
+def rerank(body: RerankRequest, request: Request) -> Scores:
+    state = request.app.state
+    with reranking:
+        if state.reranker is None:
+            state.reranker = load_reranker()
+        return Scores(scores=state.reranker(body.query, body.documents))

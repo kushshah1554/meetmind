@@ -38,6 +38,11 @@ const envSchema = z
       .enum(['true', 'false'])
       .default('false')
       .transform((value) => value === 'true'),
+    // Reorders search results with a model in the Python service. Off until evals earn it.
+    RERANK: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((value) => value === 'true'),
     SMTP_URL: z.url({ protocol: /^smtps?$/ }),
     WEB_ORIGIN: z.url({ protocol: /^https?$/ }).transform((url) => new URL(url).origin),
     BETTER_AUTH_SECRET: z.string().min(32),

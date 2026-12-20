@@ -8,6 +8,10 @@ dependencies = [
     "boto3>=1.45.2",
     "fastapi[standard]>=0.167.0",
     "faster-whisper>=1.2.1",
+    "huggingface-hub>=1",
+    "numpy>=2",
+    "onnxruntime>=1.20",
+    "tokenizers>=0.20",
 ]
 
 [dependency-groups]

@@ -42,6 +42,11 @@ const ollama = createServer((request, response) => {
   request.on('data', (piece) => (body += piece));
   request.on('end', () => {
     response.statusCode = ollamaDown ? 500 : 200;
+    // The reranker lives in the Python service; this one likes invoices best.
+    if (request.url === '/rerank') {
+      const scores = JSON.parse(body).documents.map((d: string) => (d.includes('INV-') ? 1 : 0));
+      return response.end(JSON.stringify({ scores }));
+    }
     if (request.url !== '/api/chat') return response.end(JSON.stringify({ embeddings: [axis(0)] }));
     const { messages, format } = JSON.parse(body);
     const say = (content: string, done = false) =>
@@ -665,8 +670,18 @@ test('hybrid search finds by meaning and by exact token', async () => {
   expect((await texts({ q: 'INV-2041', mode: 'vector' }))[0]).toContain('overspending');
   expect(await texts({ q: 'INV-2041', limit: '1', page: '2' })).toHaveLength(1);
 
+  const reranked = await buildApp({ ...env, RERANK: true, TRANSCRIBER_URL: env.OLLAMA_URL }, false);
+  const best = await reranked.inject({
+    url: '/search?q=budget+concerns',
+    headers: { cookie: me.cookie },
+  });
+  expect(JSON.stringify(best.json().items[0].snippet)).toContain('INV-2041');
+  await reranked.close();
+
   ollamaDown = true;
-  expect(await search({ q: 'INV-2041' })).toMatchObject({ degraded: true, items: [{}] });
+  // A query just made is answered from the cache; a new one has to do without vectors.
+  expect(await search({ q: 'INV-2041' })).toMatchObject({ degraded: false });
+  expect(await search({ q: 'pay INV-2041' })).toMatchObject({ degraded: true, items: [{}] });
   const down = await app.inject({
     url: '/search?q=x&mode=vector',
     headers: { cookie: me.cookie },

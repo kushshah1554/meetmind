@@ -32,9 +32,11 @@ import { meRoutes } from './routes/me.js';
 import { meetingRoutes } from './routes/meetings.js';
 import { searchRoutes } from './routes/search.js';
 import { answerService } from './services/answer.js';
+import { redisCache } from './services/cache.js';
 import { playbackService } from './services/playback.js';
 import { progressFeed } from './services/progress.js';
 import { queryEmbedder } from './services/query-embedding.js';
+import { reranker } from './services/rerank.js';
 import { uploadService } from './services/uploads.js';
 
 export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] = true) {
@@ -125,7 +127,12 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
       return embedQueue.add(name, jobData, opts);
     },
   });
-  const search = searchRepository(db, queryEmbedder(env.OLLAMA_URL));
+  const cache = redisCache(redis);
+  const search = searchRepository(db, queryEmbedder(env.OLLAMA_URL, cache), {
+    cache,
+    rerank: env.RERANK ? reranker(env.TRANSCRIBER_URL) : undefined,
+    onRerankError: (err) => app.log.warn({ err }, 'results not reranked'),
+  });
   const answers = answerService(llmFromEnv(env, db));
   await app.register(searchRoutes, { auth, workspaces, search, answers });
   await app.register(askRoutes, { auth, workspaces, search, answers, qa: qaRepository(db) });

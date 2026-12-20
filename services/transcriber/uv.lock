@@ -2049,6 +2049,10 @@ dependencies = [
     { name = "boto3" },
     { name = "fastapi", extra = ["standard"] },
     { name = "faster-whisper" },
+    { name = "huggingface-hub" },
+    { name = "numpy" },
+    { name = "onnxruntime" },
+    { name = "tokenizers" },
 ]
 
 [package.dev-dependencies]
@@ -2070,6 +2074,10 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.45.2" },
     { name = "fastapi", extras = ["standard"], specifier = ">=0.167.0" },
     { name = "faster-whisper", specifier = ">=1.2.1" },
+    { name = "huggingface-hub", specifier = ">=1" },
+    { name = "numpy", specifier = ">=2" },
+    { name = "onnxruntime", specifier = ">=1.20" },
+    { name = "tokenizers", specifier = ">=0.20" },
 ]
 
 [package.metadata.requires-dev]

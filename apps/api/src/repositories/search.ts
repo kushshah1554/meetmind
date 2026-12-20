@@ -11,7 +11,9 @@ import {
 } from '@meetmind/db';
 import { EMBED_MODEL, type searchQuerySchema } from '@meetmind/shared';
 import type { z } from 'zod';
+import { noCache, type Cache } from '../services/cache.js';
 import type { Filters } from '../services/filters.js';
+import type { Rerank } from '../services/rerank.js';
 import { fuse } from '../services/rrf.js';
 
 // Control characters mark the matches, because no transcript contains them.
@@ -34,6 +36,11 @@ const pieces = (headline: string) =>
 
 /** How many results each search contributes to a fused list. */
 const CANDIDATES = 30;
+/** How many fused results the reranker reads, and how many of them a question keeps. */
+const RERANKED = 20;
+const KEPT = 6;
+/** Short, because a meeting indexed again is missing from a cached ranking until it ends. */
+const RESULTS_SECONDS = 30;
 
 type Search = z.output<typeof searchQuerySchema> & {
   kinds?: ('transcript' | 'decision' | 'action')[];
@@ -44,6 +51,11 @@ type Search = z.output<typeof searchQuerySchema> & {
 export function searchRepository(
   db: ReturnType<typeof createDb>,
   embed: (query: string) => Promise<number[]>,
+  {
+    cache = noCache,
+    rerank,
+    onRerankError,
+  }: { cache?: Cache; rerank?: Rerank; onRerankError?: (error: unknown) => void } = {},
 ) {
   const tsquery = (q: string) => sql`websearch_to_tsquery('english', ${q})`;
   const filters = (
@@ -135,21 +147,64 @@ export function searchRepository(
     });
   }
 
-  /** Both searches at once, fused. Without the vector half, `onDegraded` is told why. */
+  /** The first results in the order the reranker puts them; the rest stay where they were. */
+  async function reordered(q: string, ids: string[], score: Rerank) {
+    const rows = await db
+      .select({ id: retrievalChunks.id, text: retrievalChunks.text })
+      .from(retrievalChunks)
+      .where(inArray(retrievalChunks.id, ids.slice(0, RERANKED)));
+    if (!rows.length) return ids;
+    const scores = await score(
+      q,
+      rows.map((row) => row.text),
+    );
+    const head = rows
+      .map((row, i) => ({ id: row.id, score: scores[i]! }))
+      .sort((a, b) => b.score - a.score)
+      .map((row) => row.id);
+    return [...head, ...ids.slice(RERANKED)];
+  }
+
+  /**
+   * Both searches at once, fused and maybe reranked. Without the vector half, `onDegraded`
+   * is told why. Only ids are cached, so what is shown is always read fresh.
+   */
   async function hybrid(
     workspaceId: string,
     search: Search,
     onDegraded: (error: unknown) => void,
     words?: ReturnType<typeof tsquery>,
   ) {
-    const lists = await Promise.all([
-      byMeaning(workspaceId, search).catch((error) => {
-        onDegraded(error);
-        return [];
-      }),
-      byKeyword(workspaceId, search, CANDIDATES, 0, words),
-    ]);
-    return fuse(...lists);
+    const { q, from, to, speaker, meetingId, kinds, people } = search;
+    // The workspace is part of the key: one must never be given another's results.
+    const key = [workspaceId, q, from, to, speaker, meetingId, kinds, people];
+    const { ids } = await cache(
+      ['hybrid', ...key, Boolean(words), Boolean(rerank)],
+      RESULTS_SECONDS,
+      async () => {
+        let whole = true;
+        const lists = await Promise.all([
+          byMeaning(workspaceId, search).catch((error) => {
+            whole = false;
+            onDegraded(error);
+            return [];
+          }),
+          byKeyword(workspaceId, search, CANDIDATES, 0, words),
+        ]);
+        let ids = fuse(...lists);
+        if (rerank) {
+          ids = await reordered(q, ids, rerank).catch((error) => {
+            whole = false;
+            onRerankError?.(error);
+            return ids;
+          });
+        }
+        return { ids, whole };
+      },
+      // A result made without one of its parts is not worth repeating.
+      (result) => result.whole,
+    );
+    return ids;
   }
 
   const anyWord = (question: string) =>
@@ -181,7 +236,8 @@ export function searchRepository(
         kinds: tasksOnly ? ['action'] : ['transcript', 'decision', 'action'],
         mode: 'hybrid',
         page: 1,
-        limit: 16,
+        // A list of commitments is never cut short for the reranker's sake.
+        limit: rerank && !tasksOnly ? KEPT : 16,
       };
       let ids = await hybrid(workspaceId, base, onDegraded, anyWord(question));
       // No action item may have been extracted for what was in fact promised.
@@ -230,7 +286,7 @@ export function searchRepository(
         kinds: ['transcript'],
         mode: 'hybrid',
         page: 1,
-        limit: 8,
+        limit: rerank ? KEPT : 8,
       };
       const ids = await hybrid(workspaceId, search, onDegraded, anyWord(question));
       if (!ids.length) return [];
