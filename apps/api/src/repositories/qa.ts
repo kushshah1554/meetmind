@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, qaMessages, qaThreads, sql, type createDb } from '@meetmind/db';
 import type { AskEvent } from '@meetmind/shared';
+import { forWorkspace } from './scope.js';
 
 type Owner = { workspaceId: string; userId: string };
 export type Sources = Extract<AskEvent, { type: 'sources' }>['sources'];
@@ -7,7 +8,7 @@ export type Sources = Extract<AskEvent, { type: 'sources' }>['sources'];
 /** Saved conversations. Each belongs to one person, inside one workspace. */
 export const qaRepository = (db: ReturnType<typeof createDb>) => {
   const owned = ({ workspaceId, userId }: Owner) =>
-    and(eq(qaThreads.workspaceId, workspaceId), eq(qaThreads.userId, userId));
+    forWorkspace(workspaceId)(qaThreads, eq(qaThreads.userId, userId));
 
   return {
     list: (owner: Owner) =>
@@ -37,7 +38,7 @@ export const qaRepository = (db: ReturnType<typeof createDb>) => {
           citations: qaMessages.citations,
         })
         .from(qaMessages)
-        .where(eq(qaMessages.threadId, threadId))
+        .where(forWorkspace(owner.workspaceId)(qaMessages, eq(qaMessages.threadId, threadId)))
         .orderBy(asc(qaMessages.createdAt));
     },
 

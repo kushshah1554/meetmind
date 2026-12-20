@@ -133,7 +133,7 @@ export function uploadService(
           parts.map((p) => p.PartNumber!),
         );
       const uploadId = await openMultipart(file); // storage expired the old one
-      await meetings.setUploadId(file.id, uploadId);
+      await meetings.setUploadId(file.id, workspaceId, uploadId);
       return urlsFor({ ...file, uploadId }, []);
     },
 
@@ -164,11 +164,11 @@ export function uploadService(
       });
       if (head.ContentLength !== file.size || head.ContentType !== file.mime) {
         await s3.send(new DeleteObjectCommand(object));
-        await meetings.finishUpload(meetingId, 'failed');
+        await meetings.finishUpload(meetingId, workspaceId, 'failed');
         throw httpError(422, 'The uploaded file does not match what was announced');
       }
       await queueProcessing({ meetingId, workspaceId });
-      await meetings.finishUpload(meetingId, 'queued');
+      await meetings.finishUpload(meetingId, workspaceId, 'queued');
     },
   };
 }

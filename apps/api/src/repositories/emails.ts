@@ -1,5 +1,6 @@
-import { and, desc, emailDrafts, eq, type createDb } from '@meetmind/db';
+import { desc, emailDrafts, eq, type createDb } from '@meetmind/db';
 import type { EmailDraft } from '@meetmind/shared';
+import { forWorkspace } from './scope.js';
 
 type Ids = { workspaceId: string; meetingId: string };
 type Row = typeof emailDrafts.$inferSelect;
@@ -17,7 +18,7 @@ export const emailRepository = (db: ReturnType<typeof createDb>) => ({
     const rows = await db
       .select()
       .from(emailDrafts)
-      .where(and(eq(emailDrafts.workspaceId, workspaceId), eq(emailDrafts.meetingId, meetingId)))
+      .where(forWorkspace(workspaceId)(emailDrafts, eq(emailDrafts.meetingId, meetingId)))
       .orderBy(desc(emailDrafts.createdAt))
       .limit(20);
     return rows.map(draft);

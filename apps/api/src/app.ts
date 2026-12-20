@@ -23,6 +23,7 @@ import { healthRepository } from './repositories/health.js';
 import { meetingRepository } from './repositories/meetings.js';
 import { qaRepository } from './repositories/qa.js';
 import { searchRepository } from './repositories/search.js';
+import { sharingRepository } from './repositories/sharing.js';
 import { workspaceRepository } from './repositories/workspaces.js';
 import { emailRepository } from './repositories/emails.js';
 import { adminRoutes } from './routes/admin.js';
@@ -33,6 +34,7 @@ import { healthRoutes } from './routes/health.js';
 import { meRoutes } from './routes/me.js';
 import { meetingRoutes } from './routes/meetings.js';
 import { searchRoutes } from './routes/search.js';
+import { sharingRoutes } from './routes/sharing.js';
 import { answerService } from './services/answer.js';
 import { redisCache } from './services/cache.js';
 import { emailWriter } from './services/email.js';
@@ -149,6 +151,14 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
     emails: emailRepository(db),
     write: emailWriter(llm),
     send: mailer(env.SMTP_URL),
+  });
+
+  await app.register(sharingRoutes, {
+    auth,
+    workspaces,
+    meetings,
+    playback,
+    sharing: sharingRepository(db),
   });
 
   await app.register(adminRoutes, {

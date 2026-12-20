@@ -14,6 +14,7 @@ import {
   transcriptSegments,
   type createDb,
 } from '@meetmind/db';
+import { forWorkspace } from './scope.js';
 import type { editActionItemSchema, MeetingStatus } from '@meetmind/shared';
 import type { z } from 'zod';
 import { PARTS, type Part, STAGES, type StageData } from '@meetmind/shared/queue';
@@ -31,10 +32,10 @@ type NewUpload = {
 
 type ItemIds = { meetingId: string; itemId: string; workspaceId: string };
 const itemOf = (ids: ItemIds) =>
-  and(
+  forWorkspace(ids.workspaceId)(
+    actionItems,
     eq(actionItems.id, ids.itemId),
     eq(actionItems.meetingId, ids.meetingId),
-    eq(actionItems.workspaceId, ids.workspaceId),
   );
 
 export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
@@ -47,7 +48,7 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
         processingJobs,
         and(eq(processingJobs.meetingId, meetings.id), eq(processingJobs.stage, 'transcribe')),
       )
-      .where(eq(meetings.workspaceId, workspaceId))
+      .where(forWorkspace(workspaceId)(meetings))
       .orderBy(desc(meetings.createdAt))
       .limit(100),
 
@@ -58,34 +59,43 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
     }),
 
   async transcript(meetingId: string, workspaceId: string) {
+    const mine = forWorkspace(workspaceId);
     const [meeting] = await db
       .select()
       .from(meetings)
-      .where(and(eq(meetings.id, meetingId), eq(meetings.workspaceId, workspaceId)));
+      .where(forWorkspace(workspaceId)(meetings, eq(meetings.id, meetingId)));
     if (!meeting) return;
     const [segments, known, jobs, summaries_, items, found] = await Promise.all([
       db
         .select()
         .from(transcriptSegments)
-        .where(eq(transcriptSegments.meetingId, meetingId))
+        .where(mine(transcriptSegments, eq(transcriptSegments.meetingId, meetingId)))
         .orderBy(asc(transcriptSegments.startMs)),
       db
         .select()
         .from(speakers)
-        .where(eq(speakers.meetingId, meetingId))
+        .where(mine(speakers, eq(speakers.meetingId, meetingId)))
         .orderBy(asc(speakers.label)),
-      db.select().from(processingJobs).where(eq(processingJobs.meetingId, meetingId)),
-      db.select().from(summaries).where(eq(summaries.meetingId, meetingId)),
+      db
+        .select()
+        .from(processingJobs)
+        .where(mine(processingJobs, eq(processingJobs.meetingId, meetingId))),
+      db
+        .select()
+        .from(summaries)
+        .where(mine(summaries, eq(summaries.meetingId, meetingId))),
       db
         .select()
         .from(actionItems)
         // Items the grounding check could not back up are kept for counting, never shown.
-        .where(and(eq(actionItems.meetingId, meetingId), eq(actionItems.verified, true)))
+        .where(
+          mine(actionItems, eq(actionItems.meetingId, meetingId), eq(actionItems.verified, true)),
+        )
         .orderBy(asc(actionItems.sourceMs)),
       db
         .select()
         .from(decisions)
-        .where(and(eq(decisions.meetingId, meetingId), eq(decisions.verified, true)))
+        .where(mine(decisions, eq(decisions.meetingId, meetingId), eq(decisions.verified, true)))
         .orderBy(asc(decisions.sourceMs)),
     ]);
     // A speaker left over from an earlier run has no lines and is not shown.
@@ -138,7 +148,7 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
       .select({ status: meetings.status, job: processingJobs })
       .from(meetings)
       .leftJoin(processingJobs, eq(processingJobs.meetingId, meetings.id))
-      .where(and(eq(meetings.id, meetingId), eq(meetings.workspaceId, workspaceId)));
+      .where(forWorkspace(workspaceId)(meetings, eq(meetings.id, meetingId)));
     if (!rows[0]) return;
     return {
       status: rows[0].status,
@@ -159,9 +169,12 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
       // A name that is a speaker's links to that speaker, so renaming them follows along.
       const name = patch.owner?.toLowerCase();
       const known = name
-        ? (await db.select().from(speakers).where(eq(speakers.meetingId, ids.meetingId))).find(
-            (s) => s.label.toLowerCase() === name || s.displayName?.toLowerCase() === name,
-          )
+        ? (
+            await db
+              .select()
+              .from(speakers)
+              .where(forWorkspace(ids.workspaceId)(speakers, eq(speakers.meetingId, ids.meetingId)))
+          ).find((s) => s.label.toLowerCase() === name || s.displayName?.toLowerCase() === name)
         : undefined;
       set.ownerSpeakerId = known?.id ?? null;
       set.ownerName = known ? null : patch.owner || null;
@@ -187,9 +200,9 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
       .select({ storageKey: mediaFiles.storageKey })
       .from(mediaFiles)
       .where(
-        and(
+        forWorkspace(workspaceId)(
+          mediaFiles,
           eq(mediaFiles.meetingId, meetingId),
-          eq(mediaFiles.workspaceId, workspaceId),
           eq(mediaFiles.kind, 'audio'),
         ),
       );
@@ -205,10 +218,10 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
       .update(speakers)
       .set({ displayName: name })
       .where(
-        and(
+        forWorkspace(ids.workspaceId)(
+          speakers,
           eq(speakers.id, ids.speakerId),
           eq(speakers.meetingId, ids.meetingId),
-          eq(speakers.workspaceId, ids.workspaceId),
         ),
       )
       .returning({ id: speakers.id });
@@ -221,12 +234,15 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
       .select({ status: meetings.status, file: mediaFiles })
       .from(meetings)
       .innerJoin(mediaFiles, and(eq(mediaFiles.meetingId, meetings.id), eq(mediaFiles.kind, 'raw')))
-      .where(and(eq(meetings.id, meetingId), eq(meetings.workspaceId, workspaceId)));
+      .where(forWorkspace(workspaceId)(meetings, eq(meetings.id, meetingId)));
     return row;
   },
 
-  setUploadId: (fileId: string, uploadId: string) =>
-    db.update(mediaFiles).set({ uploadId }).where(eq(mediaFiles.id, fileId)),
+  setUploadId: (fileId: string, workspaceId: string, uploadId: string) =>
+    db
+      .update(mediaFiles)
+      .set({ uploadId })
+      .where(forWorkspace(workspaceId)(mediaFiles, eq(mediaFiles.id, fileId))),
 
   /** One 'waiting' row per stage, so progress is readable from Postgres straight away. */
   addStages: ({ meetingId, workspaceId }: StageData) =>
@@ -243,7 +259,7 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
     const [meeting] = await db
       .select({ status: meetings.status })
       .from(meetings)
-      .where(and(eq(meetings.id, ids.meetingId), eq(meetings.workspaceId, ids.workspaceId)));
+      .where(forWorkspace(ids.workspaceId)(meetings, eq(meetings.id, ids.meetingId)));
     if (!meeting) return 'missing';
     if (meeting.status !== 'ready') return 'not-ready';
     const queued = await db
@@ -263,14 +279,26 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
     db
       .update(processingJobs)
       .set({ status: 'failed', error: 'Could not be queued' })
-      .where(and(eq(processingJobs.meetingId, ids.meetingId), eq(processingJobs.stage, part))),
+      .where(
+        forWorkspace(ids.workspaceId)(
+          processingJobs,
+          eq(processingJobs.meetingId, ids.meetingId),
+          eq(processingJobs.stage, part),
+        ),
+      ),
 
   /** Moves a meeting on from 'uploading'; does nothing if something else already did. */
-  finishUpload: (meetingId: string, status: MeetingStatus) =>
+  finishUpload: (meetingId: string, workspaceId: string, status: MeetingStatus) =>
     db
       .update(meetings)
       .set({ status })
-      .where(and(eq(meetings.id, meetingId), eq(meetings.status, 'uploading'))),
+      .where(
+        forWorkspace(workspaceId)(
+          meetings,
+          eq(meetings.id, meetingId),
+          eq(meetings.status, 'uploading'),
+        ),
+      ),
 });
 
 export type MeetingRepository = ReturnType<typeof meetingRepository>;

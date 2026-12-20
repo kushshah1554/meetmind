@@ -11,16 +11,20 @@ export function Evidence({
   seek,
 }: {
   item: { timeMs: number | null; quote: string | null };
-  seek: (ms: number) => void;
+  /** Absent where there is no audio to play. */
+  seek?: (ms: number) => void;
 }) {
   if (!item.quote) return null;
   return (
     <p className="text-muted-foreground">
-      {item.timeMs !== null && (
-        <button type="button" className="mr-2 hover:underline" onClick={() => seek(item.timeMs!)}>
-          {clock(item.timeMs)}
-        </button>
-      )}
+      {item.timeMs !== null &&
+        (seek ? (
+          <button type="button" className="mr-2 hover:underline" onClick={() => seek(item.timeMs!)}>
+            {clock(item.timeMs)}
+          </button>
+        ) : (
+          <span className="mr-2">{clock(item.timeMs)}</span>
+        ))}
       “{item.quote}”
     </p>
   );

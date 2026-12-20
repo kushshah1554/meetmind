@@ -2,7 +2,7 @@ import { WORKSPACE_COOKIE } from '@meetmind/shared';
 import { fromNodeHeaders } from 'better-auth/node';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Auth } from './auth.js';
-import { PROBLEM_TYPE, problem } from './problem.js';
+import { httpError, PROBLEM_TYPE, problem } from './problem.js';
 import type { WorkspaceRepository } from './repositories/workspaces.js';
 
 declare module 'fastify' {
@@ -34,3 +34,11 @@ export const requireAuth =
     request.workspaces = all;
     request.workspaceId = request.workspace.id;
   };
+
+// Both run after requireAuth.
+export const requireWriter = async (request: FastifyRequest) => {
+  if (request.workspace.role === 'viewer') throw httpError(403, 'Viewers cannot make changes');
+};
+export const requireOwner = async (request: FastifyRequest) => {
+  if (request.workspace.role !== 'owner') throw httpError(403, 'Only an owner can do this');
+};

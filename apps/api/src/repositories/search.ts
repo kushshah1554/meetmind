@@ -15,6 +15,7 @@ import { noCache, type Cache } from '../services/cache.js';
 import type { Filters } from '../services/filters.js';
 import type { Rerank } from '../services/rerank.js';
 import { fuse } from '../services/rrf.js';
+import { forWorkspace } from './scope.js';
 
 // Control characters mark the matches, because no transcript contains them.
 const START = '\u0002';
@@ -62,7 +63,7 @@ export function searchRepository(
     workspaceId: string,
     { from, to, speaker, meetingId, kinds, people }: Search,
   ) => [
-    eq(retrievalChunks.workspaceId, workspaceId),
+    forWorkspace(workspaceId)(retrievalChunks),
     kinds ? inArray(retrievalChunks.kind, kinds) : undefined,
     people?.length
       ? or(
@@ -120,7 +121,7 @@ export function searchRepository(
   }
 
   /** The rows for these ids, in the order given, with highlighted snippets. */
-  async function load(ids: string[], q: string) {
+  async function load(workspaceId: string, ids: string[], q: string) {
     if (!ids.length) return [];
     const rows = await db
       .select({
@@ -136,7 +137,7 @@ export function searchRepository(
       })
       .from(retrievalChunks)
       .innerJoin(meetings, eq(meetings.id, retrievalChunks.meetingId))
-      .where(inArray(retrievalChunks.id, ids));
+      .where(forWorkspace(workspaceId)(retrievalChunks, inArray(retrievalChunks.id, ids)));
     const found = new Map(rows.map((row) => [row.id, row]));
     // A row can be gone if its meeting was indexed again in between.
     return ids.flatMap((id) => {
@@ -148,11 +149,16 @@ export function searchRepository(
   }
 
   /** The first results in the order the reranker puts them; the rest stay where they were. */
-  async function reordered(q: string, ids: string[], score: Rerank) {
+  async function reordered(workspaceId: string, q: string, ids: string[], score: Rerank) {
     const rows = await db
       .select({ id: retrievalChunks.id, text: retrievalChunks.text })
       .from(retrievalChunks)
-      .where(inArray(retrievalChunks.id, ids.slice(0, RERANKED)));
+      .where(
+        forWorkspace(workspaceId)(
+          retrievalChunks,
+          inArray(retrievalChunks.id, ids.slice(0, RERANKED)),
+        ),
+      );
     if (!rows.length) return ids;
     const scores = await score(
       q,
@@ -193,7 +199,7 @@ export function searchRepository(
         ]);
         let ids = fuse(...lists);
         if (rerank) {
-          ids = await reordered(q, ids, rerank).catch((error) => {
+          ids = await reordered(workspaceId, q, ids, rerank).catch((error) => {
             whole = false;
             onRerankError?.(error);
             return ids;
@@ -215,7 +221,7 @@ export function searchRepository(
     async people(workspaceId: string) {
       const { rows } = await db.execute<{ name: string }>(
         sql`select distinct unnest(${retrievalChunks.speakers}) as name from ${retrievalChunks}
-          where ${retrievalChunks.workspaceId} = ${workspaceId}`,
+          where ${forWorkspace(workspaceId)(retrievalChunks)}`,
       );
       return rows.map((row) => row.name);
     },
@@ -261,7 +267,7 @@ export function searchRepository(
         })
         .from(retrievalChunks)
         .innerJoin(meetings, eq(meetings.id, retrievalChunks.meetingId))
-        .where(inArray(retrievalChunks.id, ids));
+        .where(forWorkspace(workspaceId)(retrievalChunks, inArray(retrievalChunks.id, ids)));
       const found = new Map(rows.map((row) => [row.id, row]));
       return ids.flatMap((id) => {
         const row = found.get(id);
@@ -300,7 +306,7 @@ export function searchRepository(
           speakers: retrievalChunks.speakers,
         })
         .from(retrievalChunks)
-        .where(inArray(retrievalChunks.id, ids));
+        .where(forWorkspace(workspaceId)(retrievalChunks, inArray(retrievalChunks.id, ids)));
       const found = new Map(rows.map((row) => [row.id, row]));
       return ids
         .flatMap((id) => found.get(id) ?? [])
@@ -328,7 +334,7 @@ export function searchRepository(
         ids = fused.slice(offset, offset + limit + 1);
       }
       return {
-        items: await load(ids.slice(0, limit), q),
+        items: await load(workspaceId, ids.slice(0, limit), q),
         hasMore: ids.length > limit,
         degraded,
       };

@@ -106,6 +106,13 @@
       "when": 1797795592138,
       "tag": "0014_hot_gorilla_man",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797796880899,
+      "tag": "0015_cuddly_scarlet_spider",
+      "breakpoints": true
     }
   ]
 }

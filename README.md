@@ -33,6 +33,8 @@ Working now:
   conversations
 - A follow-up email per meeting in three tones, listing every action item and owner, with edit
   history, Copy, `mailto:` and a test send to yourself
+- Invite people to a workspace as members or viewers, and share one meeting read only by link,
+  with expiry and optionally without audio
 - Optional reranking (`RERANK=true`) and short-lived caching; see [latency](docs/performance.md)
 
 See the [product requirements](docs/PRD.md).

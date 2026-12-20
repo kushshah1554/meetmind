@@ -17,7 +17,7 @@ import type { Auth } from '../auth.js';
 import { httpError, problemSchema } from '../problem.js';
 import type { MeetingRepository } from '../repositories/meetings.js';
 import type { WorkspaceRepository } from '../repositories/workspaces.js';
-import { requireAuth } from '../require-auth.js';
+import { requireAuth, requireWriter } from '../require-auth.js';
 import { meetingMarkdown } from '../services/export.js';
 import type { PlaybackService } from '../services/playback.js';
 import type { ProgressFeed } from '../services/progress.js';
@@ -28,11 +28,6 @@ const params = z.object({ id: z.uuid() });
 const PING_MS = 15_000;
 // Then the browser reconnects by itself, which checks the session again.
 const STREAM_MS = 10 * 60_000;
-
-// Runs after requireAuth.
-const requireWriter = async (request: FastifyRequest) => {
-  if (request.workspace.role === 'viewer') throw httpError(403, 'Viewers cannot make changes');
-};
 
 export const meetingRoutes: FastifyPluginAsyncZod<{
   auth: Auth;

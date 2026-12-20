@@ -1,12 +1,126 @@
-import { EmptyState } from '@/components/empty-state';
+'use client';
+
+import { inviteSchema, memberListSchema } from '@meetmind/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { apiGet, apiSend, useMe } from '@/lib/api';
+
+const ROLES = ['owner', 'member', 'viewer'];
+const selectClass = 'rounded-md border bg-background px-2 py-1';
 
 export default function SettingsPage() {
+  const { data: me } = useMe();
+  const owner = me?.workspace.role === 'owner';
+  const client = useQueryClient();
+  const members = useQuery({
+    queryKey: ['members'],
+    queryFn: () => apiGet('/workspace/members', memberListSchema),
+    enabled: owner,
+  });
+  const change = useMutation({
+    mutationFn: ({ userId, role }: { userId: string; role?: string }) =>
+      apiSend(
+        role ? 'PATCH' : 'DELETE',
+        `/workspace/members/${userId}`,
+        role ? { role } : undefined,
+      ),
+    onSettled: () => client.invalidateQueries({ queryKey: ['members'] }),
+  });
+  const invite = useMutation({
+    mutationFn: async (role: string) => {
+      const response = await apiSend('POST', '/workspace/invites', { role });
+      const { token } = inviteSchema.parse(await response.json());
+      return `${window.location.origin}/invite#${token}`;
+    },
+  });
+  const revoke = useMutation({
+    mutationFn: () => apiSend('DELETE', '/workspace/invites'),
+    onSuccess: () => invite.reset(),
+  });
+  const failed = members.error ?? change.error ?? invite.error ?? revoke.error;
+
   return (
-    <>
-      <h1 className="mb-4 text-2xl font-semibold">Settings</h1>
-      <EmptyState title="No settings yet">
-        Workspace and account settings will appear here.
-      </EmptyState>
-    </>
+    <div className="max-w-2xl space-y-6">
+      <h1 className="text-2xl font-semibold">Settings</h1>
+      {me && !owner && <p>Only the owner of this workspace can manage its members.</p>}
+      {owner && (
+        <>
+          <section aria-label="Members" className="space-y-2">
+            <h2 className="font-semibold">Members</h2>
+            <ul className="space-y-2 text-sm">
+              {members.data?.items.map((m) => {
+                // A personal workspace shares its owner's id.
+                const fixed = m.userId === me.workspace.id;
+                return (
+                  <li key={m.userId} className="flex flex-wrap items-center gap-2">
+                    <span className="flex-1">
+                      {m.name} <span className="text-muted-foreground">{m.email}</span>
+                    </span>
+                    <select
+                      aria-label={`Role of ${m.name}`}
+                      className={selectClass}
+                      value={m.role}
+                      disabled={fixed || change.isPending}
+                      onChange={(e) => change.mutate({ userId: m.userId, role: e.target.value })}
+                    >
+                      {ROLES.map((r) => (
+                        <option key={r}>{r}</option>
+                      ))}
+                    </select>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={fixed || change.isPending}
+                      onClick={() => change.mutate({ userId: m.userId })}
+                    >
+                      Remove
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+          <section aria-label="Invite" className="space-y-2">
+            <h2 className="font-semibold">Invite someone</h2>
+            <form
+              className="flex flex-wrap items-center gap-2 text-sm"
+              onSubmit={(event) => {
+                event.preventDefault();
+                invite.mutate(String(new FormData(event.currentTarget).get('role')));
+              }}
+            >
+              <label htmlFor="role">As</label>
+              <select id="role" name="role" className={selectClass}>
+                <option>member</option>
+                <option>viewer</option>
+              </select>
+              <Button type="submit" disabled={invite.isPending}>
+                Make invite link
+              </Button>
+              <Button type="button" variant="outline" onClick={() => revoke.mutate()}>
+                Cancel unused links
+              </Button>
+            </form>
+            {invite.data && (
+              <>
+                <Input
+                  readOnly
+                  aria-label="Invite link"
+                  value={invite.data}
+                  onFocus={(e) => e.target.select()}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Send it to one person. It works once, for 7 days, and is not shown again.
+                </p>
+              </>
+            )}
+            {revoke.isSuccess && <p role="status">Unused links no longer work.</p>}
+          </section>
+        </>
+      )}
+      {failed && <p role="alert">{failed.message}</p>}
+    </div>
   );
 }

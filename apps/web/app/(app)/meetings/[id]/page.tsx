@@ -15,10 +15,11 @@ import { AudioPlayer } from '@/components/audio-player';
 import { EmptyState } from '@/components/empty-state';
 import { clock, Evidence } from '@/components/evidence';
 import { FollowUpEmail } from '@/components/follow-up-email';
+import { ShareMeeting } from '@/components/share-meeting';
 import { StageStepper } from '@/components/stage-stepper';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { apiGet } from '@/lib/api';
+import { apiGet, useMe } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 const PART_TITLES = {
@@ -34,6 +35,7 @@ const TABS = [
   ['transcript', 'Transcript'],
   ['ask', 'Ask'],
   ['email', 'Email'],
+  ['share', 'Share'],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -41,6 +43,7 @@ export default function MeetingPage() {
   const { id } = useParams<{ id: string }>();
   const [tab, setTab] = useState<Tab>('summary');
   const client = useQueryClient();
+  const viewer = useMe().data?.workspace.role === 'viewer';
   const queryKey = ['transcript', id];
   const { data, isPending, isError } = useQuery({
     queryKey,
@@ -176,7 +179,7 @@ export default function MeetingPage() {
         </section>
       )}
       <div role="tablist" aria-label="Meeting" className="mb-4 flex gap-1 border-b">
-        {TABS.map(([key, label]) => {
+        {TABS.filter(([key]) => key !== 'share' || !viewer).map(([key, label]) => {
           const count =
             key === 'actions'
               ? data.actionItems.length
@@ -206,7 +209,7 @@ export default function MeetingPage() {
         })}
       </div>
       <div role="tabpanel" id="tab-panel" aria-labelledby={`tab-${tab}`}>
-        {tab !== 'transcript' && tab !== 'ask' && tab !== 'email' && (
+        {(tab === 'summary' || tab === 'actions' || tab === 'decisions') && (
           <p className="mb-4 text-xs text-muted-foreground">
             AI-generated, may contain errors. Click a time to hear it.
           </p>
@@ -222,6 +225,7 @@ export default function MeetingPage() {
         <div hidden={tab !== 'email'}>
           <FollowUpEmail key={id} meetingId={id} />
         </div>
+        {tab === 'share' && <ShareMeeting meetingId={id} />}
         {tab === 'summary' && !data.summary && (
           <EmptyState title="No summary yet">It appears here once the analysis is done.</EmptyState>
         )}

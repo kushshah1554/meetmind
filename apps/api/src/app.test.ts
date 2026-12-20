@@ -12,9 +12,11 @@ import {
   retrievalChunks,
   decisions,
   speakers,
+  shareLinks,
   summaries,
   transcriptSegments,
 } from '@meetmind/db';
+import { WORKSPACE_COOKIE } from '@meetmind/shared';
 import { loadEnv } from '@meetmind/shared/env';
 import { PROGRESS_CHANNEL } from '@meetmind/shared/queue';
 import { Queue } from 'bullmq';
@@ -896,6 +898,135 @@ test('a follow-up email lists every action item, keeps versions and is sent only
   expect((await call('', edited, other.cookie)).statusCode).toBe(404);
   expect((await call('/generate', { tone: 'brief' }, other.cookie)).statusCode).toBe(404);
   expect((await call('/generate', { tone: 'brief' }, me.cookie, empty!.id)).statusCode).toBe(409);
+});
+
+test('invites, roles and share links; a viewer changes nothing, a stranger sees nothing', async () => {
+  const boss = await newUser('boss@example.com', '203.0.113.120');
+  const guest = await newUser('guest@example.com', '203.0.113.121');
+  const stranger = await newUser('stranger@example.com', '203.0.113.122');
+  const db = createDb(databaseUrl);
+  const [meeting] = await db
+    .insert(meetings)
+    .values({ workspaceId: boss.workspaceId, title: 'Secret plan', status: 'ready' })
+    .returning();
+  const ids = { workspaceId: boss.workspaceId, meetingId: meeting!.id };
+  await db.insert(transcriptSegments).values({ ...ids, startMs: 0, endMs: 1, text: 'Zebra.' });
+  await db.insert(retrievalChunks).values({
+    ...ids,
+    kind: 'transcript',
+    text: 'Zebra budget.',
+    embedding: axis(0),
+    speakers: [],
+    meetingDate: '2026-03-01',
+    embeddingModel: 'nomic-embed-text',
+    startMs: 0,
+    endMs: 1,
+  });
+  await db.insert(mediaFiles).values({
+    ...ids,
+    kind: 'audio',
+    storageKey: `shared/${meeting!.id}/audio.webm`,
+    mime: 'audio/webm',
+    size: 1,
+  });
+  await db.$client.end();
+
+  type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  const call = (cookie: string, method: Method, url: string, payload?: object) =>
+    app.inject({ method, url, payload, headers: { cookie, origin: 'http://web.test' } });
+  const joined = (cookie: string) => `${cookie}; ${WORKSPACE_COOKIE}=${boss.workspaceId}`;
+  const meetingUrl = `/meetings/${meeting!.id}`;
+
+  // Another workspace's meeting, search results and answers do not exist.
+  for (const url of ['/transcript', '/audio', '/export', '/events']) {
+    expect((await call(stranger.cookie, 'GET', meetingUrl + url)).statusCode).toBe(404);
+    // Nor by claiming the workspace in the cookie.
+    expect((await call(joined(stranger.cookie), 'GET', meetingUrl + url)).statusCode).toBe(404);
+  }
+  expect((await call(stranger.cookie, 'GET', '/search?q=zebra')).json().items).toEqual([]);
+  const question = { question: 'What about the zebra budget?' };
+  expect((await call(stranger.cookie, 'POST', `${meetingUrl}/ask`, question)).statusCode).toBe(404);
+  expect((await call(stranger.cookie, 'POST', '/ask', question)).body).not.toContain(
+    'Zebra budget',
+  );
+  const days = { days: 1, hideAudio: false };
+  expect((await call(stranger.cookie, 'POST', `${meetingUrl}/shares`, days)).statusCode).toBe(404);
+
+  const invite = await call(boss.cookie, 'POST', '/workspace/invites', { role: 'viewer' });
+  const { token } = invite.json();
+  expect((await call(boss.cookie, 'POST', '/invites/accept', { token })).statusCode).toBe(200);
+  expect((await call(guest.cookie, 'POST', '/invites/accept', { token })).statusCode).toBe(200);
+  // Used once, and nobody's role was lowered by opening it.
+  expect((await call(stranger.cookie, 'POST', '/invites/accept', { token })).statusCode).toBe(404);
+  const viewer = joined(guest.cookie);
+  expect((await call(viewer, 'GET', `${meetingUrl}/transcript`)).statusCode).toBe(200);
+
+  // Every route that writes, so that a new one cannot be added without being thought about.
+  const item = `${meetingUrl}/action-items/${meeting!.id}`;
+  const email = { subject: 's', body: 'b' };
+  const forbidden: [Method, string, object?][] = [
+    ['POST', '/meetings', { filename: 'a.mp3', size: 1 }],
+    ['POST', `${meetingUrl}/upload-url`],
+    ['POST', `${meetingUrl}/upload-complete`],
+    ['POST', `${meetingUrl}/parts/summary/regenerate`],
+    ['PATCH', `${meetingUrl}/speakers/${meeting!.id}`, { name: 'x' }],
+    ['PATCH', item, { task: 'x' }],
+    ['DELETE', item],
+    ['POST', `${meetingUrl}/emails`, { ...email, tone: 'brief' }],
+    ['POST', `${meetingUrl}/emails/generate`, { tone: 'brief' }],
+    ['POST', `${meetingUrl}/emails/send-test`, email],
+    ['POST', `${meetingUrl}/shares`, days],
+    ['DELETE', `${meetingUrl}/shares/${meeting!.id}`],
+    ['PATCH', `/workspace/members/${boss.workspaceId}`, { role: 'viewer' }],
+    ['DELETE', `/workspace/members/${boss.workspaceId}`],
+    ['POST', '/workspace/invites', { role: 'member' }],
+    ['DELETE', '/workspace/invites'],
+  ];
+  for (const [method, url, payload] of forbidden) {
+    const res = await call(viewer, method, url, payload);
+    expect(res.statusCode, `${method} ${url}`).toBe(403);
+  }
+  // Asking and joining change nothing of the workspace's; /share needs no account.
+  const open = ['POST /ask', 'POST /meetings/{}/ask', 'POST /invites/accept', 'POST /share'];
+  const spec = (await app.inject('/docs/json')).json();
+  const writes = Object.entries(spec.paths as Record<string, object>).flatMap(([path, ops]) =>
+    Object.keys(ops)
+      .filter((m) => m !== 'get' && !path.startsWith('/api/auth'))
+      .map((m) => `${m.toUpperCase()} ${path.replace(/\{[^}]+\}/g, '{}')}`),
+  );
+  const listed = forbidden.map(
+    ([m, url]) =>
+      `${m} ${url.replace(meeting!.id, '{}').replace(meeting!.id, '{}').replace(boss.workspaceId, '{}').replace('/parts/summary', '/parts/{}')}`,
+  );
+  expect(writes.sort()).toEqual([...new Set([...listed, ...open])].sort());
+
+  const self = `/workspace/members/${boss.workspaceId}`;
+  expect((await call(boss.cookie, 'DELETE', self)).statusCode).toBe(409);
+
+  const share = async (hideAudio: boolean) =>
+    (await call(boss.cookie, 'POST', `${meetingUrl}/shares`, { days: 1, hideAudio })).json();
+  const read = (t: string) => post('/share', { token: t });
+  const withAudio = await share(false);
+  const quiet = await share(true);
+  const shown = await read(withAudio.token);
+  expect(shown.json()).toMatchObject({ title: 'Secret plan', segments: [{ text: 'Zebra.' }] });
+  expect(shown.json().audio.url).toContain('audio.webm');
+  for (const secret of ['workspaceId', 'boss@example.com', boss.workspaceId]) {
+    expect((await read(quiet.token)).body).not.toContain(secret);
+  }
+  expect((await read(quiet.token)).json().audio).toBeNull();
+
+  await call(boss.cookie, 'DELETE', `${meetingUrl}/shares/${withAudio.id}`);
+  expect((await read(withAudio.token)).statusCode).toBe(404);
+  const expiry = createDb(databaseUrl);
+  await expiry.update(shareLinks).set({ expiresAt: new Date(0) });
+  await expiry.$client.end();
+  expect((await read(quiet.token)).statusCode).toBe(404);
+
+  // Removing a member takes their access away at once.
+  const { user } = (await call(guest.cookie, 'GET', '/me')).json();
+  expect((await call(boss.cookie, 'DELETE', `/workspace/members/${user.id}`)).statusCode).toBe(204);
+  expect((await call(viewer, 'GET', `${meetingUrl}/transcript`)).statusCode).toBe(404);
 });
 
 test('the newest version is shown, and one analysis part can be run again', async () => {

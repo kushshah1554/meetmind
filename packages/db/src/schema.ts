@@ -426,3 +426,32 @@ export const emailDrafts = pgTable(
     index().on(t.workspaceId, t.createdAt),
   ],
 );
+
+/** A link that lets one person join. Only the hash of its token is stored. */
+export const workspaceInvites = pgTable(
+  'workspace_invites',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    role: memberRole().notNull(),
+    tokenHash: text().notNull().unique(),
+    expiresAt: time().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index().on(t.workspaceId, t.createdAt)],
+);
+
+/** A link that lets anyone holding it read one meeting until it expires or is removed. */
+export const shareLinks = pgTable(
+  'share_links',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    meetingId: uuid().notNull(),
+    tokenHash: text().notNull().unique(),
+    hideAudio: boolean().notNull(),
+    expiresAt: time().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [inMeeting(t), index().on(t.meetingId), index().on(t.workspaceId, t.createdAt)],
+);

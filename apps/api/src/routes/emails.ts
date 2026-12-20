@@ -6,7 +6,6 @@ import {
   saveEmailSchema,
   type EmailEvent,
 } from '@meetmind/shared';
-import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Auth } from '../auth.js';
@@ -14,7 +13,7 @@ import { httpError } from '../problem.js';
 import type { EmailRepository } from '../repositories/emails.js';
 import type { MeetingRepository } from '../repositories/meetings.js';
 import type { WorkspaceRepository } from '../repositories/workspaces.js';
-import { requireAuth } from '../require-auth.js';
+import { requireAuth, requireWriter } from '../require-auth.js';
 import type { EmailWriter } from '../services/email.js';
 import type { Mailer } from '../services/mailer.js';
 import { streamEvents } from './event-stream.js';
@@ -30,12 +29,7 @@ export const emailRoutes: FastifyPluginAsyncZod<{
   send: Mailer;
 }> = async (app, { auth, workspaces, meetings, emails, write, send }) => {
   const reader = requireAuth(auth, workspaces);
-  const writer = [
-    reader,
-    async (request: FastifyRequest) => {
-      if (request.workspace.role === 'viewer') throw httpError(403, 'Viewers cannot make changes');
-    },
-  ];
+  const writer = [reader, requireWriter];
   /** The meeting, or a 404 if it is not this workspace's. */
   async function meeting(meetingId: string, workspaceId: string) {
     const found = await meetings.transcript(meetingId, workspaceId);

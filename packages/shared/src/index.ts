@@ -264,3 +264,42 @@ export const emailEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('error'), message: z.string() }),
 ]);
 export type EmailEvent = z.infer<typeof emailEventSchema>;
+
+export const memberListSchema = z.object({
+  items: z.array(
+    z.object({
+      userId: z.string(),
+      name: z.string(),
+      email: z.string(),
+      role: workspaceSchema.shape.role,
+    }),
+  ),
+});
+export const changeRoleSchema = z.object({ role: workspaceSchema.shape.role });
+/** Owners are made by changing a member's role, never by a link. */
+export const createInviteSchema = z.object({ role: z.enum(['member', 'viewer']) });
+export const inviteSchema = z.object({ token: z.string(), expiresAt: z.string() });
+export const tokenSchema = z.object({ token: z.string().min(20).max(100) });
+
+export const createShareSchema = z.object({
+  days: z.number().int().min(1).max(30),
+  hideAudio: z.boolean(),
+});
+export const shareSchema = z.object({
+  id: z.uuid(),
+  expiresAt: z.string(),
+  hideAudio: z.boolean(),
+});
+export const createdShareSchema = shareSchema.extend({ token: z.string() });
+export const shareListSchema = z.object({ items: z.array(shareSchema) });
+/** What a share link shows: listed field by field, so nothing else can slip out. */
+export const sharedMeetingSchema = transcriptViewSchema
+  .pick({
+    title: true,
+    summary: true,
+    actionItems: true,
+    decisions: true,
+    speakers: true,
+    segments: true,
+  })
+  .extend({ audio: meetingAudioSchema.nullable(), expiresAt: z.string() });

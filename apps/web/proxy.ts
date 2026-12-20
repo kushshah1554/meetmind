@@ -9,5 +9,5 @@ export function proxy(request: NextRequest) {
 
 // Everything is private except these.
 export const config = {
-  matcher: ['/((?!login|signup|api/|_next/|favicon.ico).*)'],
+  matcher: ['/((?!login|signup|share|invite|api/|_next/|favicon.ico).*)'],
 };
