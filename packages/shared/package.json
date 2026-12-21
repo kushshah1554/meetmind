@@ -27,7 +27,7 @@
     "@meetmind/config": "workspace:*"
   },
   "dependencies": {
-    "bullmq": "6.7.15",
+    "bullmq": "6.7.16",
     "ioredis": "^6.2.0",
     "zod": "^4.6.7"
   }
