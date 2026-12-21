@@ -1,7 +1,7 @@
 import { and, createDb, eq, inArray, meetings, processingJobs } from '@meetmind/db';
 import type { MeetingStatus } from '@meetmind/shared';
 import { STAGES, type Stage, type StageData } from '@meetmind/shared/queue';
-import { type ConnectionOptions, type Job, Worker } from 'bullmq';
+import { type ConnectionOptions, type Job, UnrecoverableError, Worker } from 'bullmq';
 
 /** Partial results kept on the job, so that running it again can skip finished work. */
 export type Checkpoint = {
@@ -38,6 +38,17 @@ const TIMEOUT_MS: Record<Stage, number> = {
   analyze: 90 * MINUTE, // a local model needs a few minutes per chunk, twice
   embed: 15 * MINUTE,
 };
+
+/**
+ * What a person is told when a stage fails. Raw errors can name hosts and keys, so only our
+ * own messages (UnrecoverableError) pass through; Bull Board and the log keep the rest.
+ */
+export function reasonFor(stage: Stage, error: Error) {
+  if (error instanceof UnrecoverableError) return error.message;
+  if (/timed out/.test(error.message)) return `The ${stage} step took too long and was stopped.`;
+  if (/stalled/.test(error.message)) return `The worker stopped while running the ${stage} step.`;
+  return `The ${stage} step failed. It is usually temporary, so try again.`;
+}
 
 export function startWorkers(options: {
   connection: ConnectionOptions;
@@ -154,11 +165,12 @@ export function startWorkers(options: {
     worker.on('failed', (job: Job<StageData> | undefined, error) => {
       if (!job || job.data.part || job.data.reindex) return;
       const final = job.finishedOn !== undefined;
+      console.error(`worker: ${job.id} failed${final ? '' : ', will retry'}: ${error.message}`);
       const write = (async () => {
         await setStage(stage, job.data, {
           status: final ? 'failed' : 'waiting',
           attempts: job.attemptsMade,
-          error: error.message.slice(0, 1000),
+          error: reasonFor(stage, error),
         });
         if (final) await setMeeting(job.data, 'failed', ACTIVE);
       })()

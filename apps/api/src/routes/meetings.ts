@@ -11,7 +11,7 @@ import {
 import type { FastifyRequest } from 'fastify';
 import type { OutgoingHttpHeaders } from 'node:http';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { PARTS, type Part, type StageData } from '@meetmind/shared/queue';
+import { PARTS, type Part, type Stage, type StageData } from '@meetmind/shared/queue';
 import { z } from 'zod';
 import type { Auth } from '../auth.js';
 import { httpError, problemSchema } from '../problem.js';
@@ -40,8 +40,11 @@ export const meetingRoutes: FastifyPluginAsyncZod<{
   regenerate: (data: StageData & { part: Part }) => Promise<unknown>;
   /** Adds a job that brings the search index up to date with a correction. */
   reindex: (data: StageData) => Promise<unknown>;
+  /** Runs the given failed stages of a meeting again. */
+  retry: (data: StageData, stages: Stage[]) => Promise<unknown>;
 }> = async (app, options) => {
-  const { auth, workspaces, meetings, uploads, playback, feed, regenerate, reindex } = options;
+  const { auth, workspaces, meetings, uploads, playback, feed, regenerate, reindex, retry } =
+    options;
   const writer = [requireAuth(auth, workspaces), requireWriter];
   // The correction is already saved, so a queue that is down must not report it as failed.
   const refresh = (request: FastifyRequest, meetingId: string) =>
@@ -115,6 +118,31 @@ export const meetingRoutes: FastifyPluginAsyncZod<{
     async (request, reply) => {
       await uploads.complete(request.params.id, request.workspaceId);
       return reply.code(204).send(null);
+    },
+  );
+
+  app.post(
+    '/meetings/:id/retry',
+    {
+      preHandler: writer,
+      schema: {
+        tags: ['meetings'],
+        summary: 'Run the stages of a failed meeting again',
+        params,
+        response: { 202: z.null() },
+      },
+    },
+    async (request, reply) => {
+      const ids = { meetingId: request.params.id, workspaceId: request.workspaceId };
+      const stages = await meetings.queueRetry(ids);
+      if (!stages) throw httpError(409, 'Only a meeting that failed can be retried');
+      try {
+        await retry(ids, stages);
+      } catch (error) {
+        await meetings.failRetry(ids, stages);
+        throw error;
+      }
+      return reply.code(202).send(null);
     },
   );
 

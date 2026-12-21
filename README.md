@@ -120,6 +120,8 @@ GitHub login is optional: create an OAuth app with the redirect URI `http://loca
 | `pnpm db:generate`         | Write a migration after a schema change          |
 | `pnpm db:migrate` / `seed` | Apply migrations / add demo data                 |
 
+What happens when a step fails, and how each case was checked, is in [docs/failure-modes.md](docs/failure-modes.md).
+
 `pnpm e2e` needs the Docker services up and Chrome installed. It runs the app on its own ports, with its own database, queue and bucket, a real Whisper `tiny` and a fake language model, so it never touches your data. CI runs it too (`.github/workflows/ci.yml`).
 
 ## Layout

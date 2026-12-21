@@ -10,6 +10,7 @@ import { mediaStage } from './media.js';
 import { ollamaEmbedder } from '@meetmind/llm';
 import { type Handler, startWorkers } from './processing.js';
 import { groqProvider, localDiarizer, localProvider } from './providers.js';
+import { sweepLost } from './sweep.js';
 import { transcribeStage } from './transcribe.js';
 
 const env = loadEnv();
@@ -74,6 +75,13 @@ const workers = startWorkers({
   notify,
   limiters: provider.name === 'groq' ? { transcribe: { max: 10, duration: 60_000 } } : {},
 });
+// A meeting whose jobs Redis lost would otherwise stay unfinished for good.
+const sweeper = sweepLost({
+  db,
+  connection: { url: env.REDIS_URL, maxRetriesPerRequest: null },
+  everyMs: 5 * 60_000,
+});
+void sweeper.start();
 console.log(`worker: listening on ${STAGES.join(', ')}; transcribing with ${provider.name}`);
 
 // Longer than this and BullMQ's stalled check hands the job to another worker.
@@ -85,8 +93,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     stopping = true;
     console.log(`worker: ${signal}, finishing current jobs`);
     setTimeout(() => process.exit(1), SHUTDOWN_MS).unref();
-    void workers
-      .close()
+    void Promise.all([workers.close(), sweeper.close()])
       .then(() => db.$client.end())
       .then(() => publisher.disconnect())
       .then(() => process.exit(0));

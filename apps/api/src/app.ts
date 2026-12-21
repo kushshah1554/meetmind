@@ -8,7 +8,7 @@ import swaggerUi from '@fastify/swagger-ui';
 import { createDb } from '@meetmind/db';
 import { llmFromEnv } from '@meetmind/llm';
 import type { Env } from '@meetmind/shared/env';
-import { partJob, reindexJob, STAGES } from '@meetmind/shared/queue';
+import { meetingFlow, partJob, reindexJob, STAGES } from '@meetmind/shared/queue';
 import { FlowProducer, Queue } from 'bullmq';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import {
@@ -132,6 +132,19 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
     reindex: (data) => {
       const { name, data: jobData, opts } = reindexJob(data);
       return embedQueue.add(name, jobData, opts);
+    },
+    retry: async (data, stages) => {
+      for (const stage of stages) {
+        const job = await queues
+          .find((q) => q.name === stage)!
+          .getJob(`${data.meetingId}-${stage}`);
+        if (!job) {
+          // Redis lost it (a flush, or a restart without its data): start the meeting over.
+          await flows.add(meetingFlow(data));
+          return;
+        }
+        if (await job.isFailed()) await job.retry('failed', { resetAttemptsMade: true });
+      }
     },
   });
   const cache = redisCache(redis);

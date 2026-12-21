@@ -1,11 +1,12 @@
 import { and, createDb, eq, meetings, processingJobs, workspaces } from '@meetmind/db';
 import { meetingFlow, STAGES, type Stage } from '@meetmind/shared/queue';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import { FlowProducer, Queue } from 'bullmq';
+import { FlowProducer, Queue, UnrecoverableError } from 'bullmq';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { GenericContainer, type StartedTestContainer } from 'testcontainers';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { type Handler, RateLimited, startWorkers } from './processing.js';
+import { type Handler, RateLimited, reasonFor, startWorkers } from './processing.js';
+import { sweepLost } from './sweep.js';
 
 const containers: StartedTestContainer[] = [];
 let db: ReturnType<typeof createDb>;
@@ -147,7 +148,7 @@ test('a failing stage is tried three times, then the meeting fails', async () =>
     status: 'failed',
     stages: [
       ['completed', 1, null],
-      ['failed', 3, 'transcribe broke'],
+      ['failed', 3, 'The transcribe step failed. It is usually temporary, so try again.'],
       ['waiting', 0, null],
       ['waiting', 0, null],
     ],
@@ -190,7 +191,7 @@ test('a stage that hangs is timed out', async () => {
   hung = 'media';
   const { status, stages } = await run();
   expect(status).toBe('failed');
-  expect(stages[0]).toEqual(['failed', 3, 'media timed out']);
+  expect(stages[0]).toEqual(['failed', 3, 'The media step took too long and was stopped.']);
   hung = undefined;
 }, 30_000);
 
@@ -205,3 +206,50 @@ test('a failing re-index job leaves the meeting ready', async () => {
   expect(meeting!.status).toBe('ready');
   await queue.close();
 });
+
+test('a failure is explained in words for a person, without raw error texts', () => {
+  expect(reasonFor('media', new UnrecoverableError('The file has no audio'))).toBe(
+    'The file has no audio',
+  );
+  expect(reasonFor('transcribe', new Error('transcribe timed out'))).toMatch(/took too long/);
+  expect(reasonFor('analyze', new Error('job stalled more than allowable limit'))).toMatch(
+    /worker stopped/,
+  );
+  const raw = 'connect ECONNREFUSED 10.0.0.7:8333 key=SECRET';
+  expect(reasonFor('embed', new Error(raw))).toBe(
+    'The embed step failed. It is usually temporary, so try again.',
+  );
+});
+
+test('a meeting that Redis lost the jobs of is started over, one that still has them is not', async () => {
+  const lost = async () => {
+    const [m] = await db
+      .insert(meetings)
+      .values({ workspaceId, title: 'lost', status: 'processing' })
+      .returning();
+    await db
+      .insert(processingJobs)
+      .values(STAGES.map((stage) => ({ workspaceId, meetingId: m!.id, stage, status: 'waiting' })));
+    return m!.id;
+  };
+  const sweeper = sweepLost({ db, connection, everyMs: 0 });
+  try {
+    // A job that is only delayed will still run, so the meeting is left alone.
+    const waiting = await lost();
+    await flows.add(meetingFlow({ meetingId: waiting, workspaceId }, { delay: 60_000 }));
+    // Its jobs are gone, as after FLUSHALL.
+    const gone = await lost();
+    expect(await sweeper.once()).toEqual([gone]);
+    await vi.waitFor(
+      async () => {
+        const [m] = await db.select().from(meetings).where(eq(meetings.id, gone));
+        expect(m!.status).toBe('ready');
+      },
+      { timeout: 20_000, interval: 100 },
+    );
+    // Nothing is left to start over, so a second sweep finds nothing.
+    expect(await sweeper.once()).toEqual([]);
+  } finally {
+    await sweeper.close();
+  }
+}, 40_000);

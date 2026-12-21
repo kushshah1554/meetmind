@@ -1,9 +1,16 @@
 import type { MeetingProgress } from '@meetmind/shared';
 import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
 
 const STEPS = ['Uploaded', 'Processing audio', 'Transcribing', 'Analyzing', 'Ready'];
 
-export function StageStepper({ status, stages }: MeetingProgress) {
+export function StageStepper({
+  status,
+  stages,
+  onRetry,
+  retrying,
+  retryError,
+}: MeetingProgress & { onRetry?: () => void; retrying?: boolean; retryError?: string }) {
   const stage = (name: string) => stages.find((s) => s.stage === name);
   const done = (name: string) => stage(name)?.status === 'completed';
   // Analyzing covers every stage after the transcript.
@@ -46,10 +53,23 @@ export function StageStepper({ status, stages }: MeetingProgress) {
         ))}
       </ol>
       <p role="status" className="mt-1 text-muted-foreground">
-        {status === 'failed' && `Processing failed while: ${STEPS[current]?.toLowerCase()}.`}
+        {status === 'failed' &&
+          `Processing failed while: ${STEPS[current]?.toLowerCase()}. ${stages.find((s) => s.error)?.error ?? ''}`}
         {status === 'queued' && 'Waiting in the queue…'}
         {status === 'uploading' && 'The upload has not finished.'}
       </p>
+      {status === 'failed' && onRetry && (
+        <div className="mt-2 flex items-center gap-3">
+          <Button type="button" size="sm" disabled={retrying} onClick={onRetry}>
+            Retry
+          </Button>
+          {retryError && (
+            <span role="alert" className="text-destructive">
+              {retryError}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

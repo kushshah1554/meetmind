@@ -57,6 +57,8 @@ export default function MeetingPage() {
         : false,
   });
   const [progress, setProgress] = useState<MeetingProgress>();
+  // Raised by a retry: the stream was closed when the meeting failed, and is opened again.
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     // EventSource reconnects by itself, and each connection starts with the current state.
     const source = new EventSource(`/api/meetings/${encodeURIComponent(id)}/events`);
@@ -72,7 +74,7 @@ export default function MeetingPage() {
       if (next.status === 'ready' || next.status === 'failed') source.close();
     };
     return () => source.close();
-  }, [id, client]);
+  }, [id, client, attempt]);
 
   const audio = useQuery({
     queryKey: ['audio', id],
@@ -106,6 +108,16 @@ export default function MeetingPage() {
       if (!response.ok) throw new Error(`Rename failed with ${response.status}`);
     },
     onSuccess: () => client.invalidateQueries({ queryKey }),
+  });
+
+  const retry = useMutation({
+    mutationFn: async () => {
+      const response = await fetch(`/api/meetings/${encodeURIComponent(id)}/retry`, {
+        method: 'POST',
+      });
+      if (!response.ok) throw new Error(`Could not start it again (${response.status})`);
+    },
+    onSuccess: () => setAttempt((n) => n + 1),
   });
 
   const regenerate = useMutation({
@@ -142,7 +154,14 @@ export default function MeetingPage() {
           Export Markdown
         </a>
       </div>
-      {progress && <StageStepper {...progress} />}
+      {progress && (
+        <StageStepper
+          {...progress}
+          onRetry={viewer ? undefined : () => retry.mutate()}
+          retrying={retry.isPending}
+          retryError={retry.isError ? retry.error.message : undefined}
+        />
+      )}
       {audio.data && (
         <div className="sticky top-0 z-10 mb-6 bg-background py-2">
           <AudioPlayer
@@ -235,9 +254,21 @@ export default function MeetingPage() {
           <FollowUpEmail key={id} meetingId={id} />
         </div>
         {tab === 'share' && <ShareMeeting meetingId={id} />}
-        {tab === 'summary' && !data.summary && (
-          <EmptyState title="No summary yet">It appears here once the analysis is done.</EmptyState>
-        )}
+        {tab === 'summary' &&
+          !data.summary &&
+          (data.parts.some((p) => p.part === 'summary' && p.status === 'failed') ? (
+            <EmptyState title="The summary could not be written">
+              The model did not give a usable answer. Use Retry above to try again.
+            </EmptyState>
+          ) : data.status === 'failed' ? (
+            <EmptyState title="Nothing to show">
+              Processing failed before the analysis. Use Retry above to try again.
+            </EmptyState>
+          ) : (
+            <EmptyState title="No summary yet">
+              It appears here once the analysis is done.
+            </EmptyState>
+          ))}
         {tab === 'summary' && data.summary && (
           <section aria-label="Summary" className="mb-6 space-y-3">
             <p className="text-lg">{data.summary.tldr}</p>
@@ -329,7 +360,11 @@ export default function MeetingPage() {
         )}
         {tab === 'transcript' &&
           (data.segments.length === 0 ? (
-            <EmptyState title="No transcript yet">It appears here once it is written.</EmptyState>
+            <EmptyState title={data.status === 'ready' ? 'No speech found' : 'No transcript yet'}>
+              {data.status === 'ready'
+                ? 'The recording has no speech that could be transcribed.'
+                : 'It appears here once it is written.'}
+            </EmptyState>
           ) : (
             <ol className="space-y-1">
               {data.segments.map((segment) => (

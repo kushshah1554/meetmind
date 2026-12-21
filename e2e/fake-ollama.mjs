@@ -79,9 +79,12 @@ createServer((request, response) => {
     const { messages, format } = JSON.parse(body);
     const say = (content, done = false) =>
       `${JSON.stringify({ message: { content }, done, ...(done && { prompt_eval_count: 1, eval_count: 1 }) })}\n`;
-    const answer = format
-      ? JSON.stringify(structured(format.properties, messages.at(-1).content))
-      : 'They will review the budget [1].';
+    // For trying how the app copes with a model that does not follow the format.
+    const answer = process.env.FAKE_OLLAMA_GARBAGE
+      ? 'Sure! Here is what I think: lol'
+      : format
+        ? JSON.stringify(structured(format.properties, messages.at(-1).content))
+        : 'They will review the budget [1].';
     response.end(say(answer) + say('', true));
   });
 }).listen(PORT, '127.0.0.1', () => console.log(`fake ollama on ${PORT}`));

@@ -149,7 +149,13 @@ export const renameSpeakerSchema = z.object({ name: z.string().trim().max(80) })
 export const meetingProgressSchema = z.object({
   status: z.enum(MEETING_STATUSES),
   stages: z.array(
-    z.object({ stage: z.string(), status: z.string(), progress: z.number().nullable() }),
+    z.object({
+      stage: z.string(),
+      status: z.string(),
+      progress: z.number().nullable(),
+      /** Why a stage failed, in words for a person. Null unless it did. */
+      error: z.string().nullable(),
+    }),
   ),
 });
 export type MeetingProgress = z.infer<typeof meetingProgressSchema>;

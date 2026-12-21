@@ -20,7 +20,7 @@ import { forWorkspace } from './scope.js';
 import type { editActionItemSchema, MeetingStatus } from '@meetmind/shared';
 import type { z } from 'zod';
 import { SAMPLE } from '../services/sample.js';
-import { PARTS, type Part, STAGES, type StageData } from '@meetmind/shared/queue';
+import { PARTS, type Part, STAGES, type Stage, type StageData } from '@meetmind/shared/queue';
 
 type NewUpload = {
   meetingId: string;
@@ -271,9 +271,22 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
     if (!rows[0]) return;
     return {
       status: rows[0].status,
-      // Without the error texts: they can name hosts and keys.
+      // The worker writes a reason fit for people; other rows may carry raw error texts,
+      // which can name hosts and keys.
       stages: rows.flatMap(({ job }) =>
-        job ? [{ stage: job.stage, status: job.status, progress: job.progress }] : [],
+        job
+          ? [
+              {
+                stage: job.stage,
+                status: job.status,
+                progress: job.progress,
+                error:
+                  job.status === 'failed' && (STAGES as readonly string[]).includes(job.stage)
+                    ? job.error
+                    : null,
+              },
+            ]
+          : [],
       ),
     };
   },
@@ -391,6 +404,60 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
       })
       .returning({ id: processingJobs.id });
     return queued.length ? 'queued' : 'busy';
+  },
+
+  /**
+   * Puts a failed meeting back in the queue. Returns the stages that had failed, or null if
+   * there is no such meeting or it has not failed.
+   */
+  async queueRetry(ids: { meetingId: string; workspaceId: string }) {
+    return db.transaction(async (tx) => {
+      const flipped = await tx
+        .update(meetings)
+        .set({ status: 'queued' })
+        .where(
+          forWorkspace(ids.workspaceId)(
+            meetings,
+            eq(meetings.id, ids.meetingId),
+            eq(meetings.status, 'failed'),
+          ),
+        )
+        .returning({ id: meetings.id });
+      if (!flipped.length) return null;
+      const rows = await tx
+        .update(processingJobs)
+        .set({ status: 'waiting', error: null })
+        .where(
+          forWorkspace(ids.workspaceId)(
+            processingJobs,
+            eq(processingJobs.meetingId, ids.meetingId),
+            eq(processingJobs.status, 'failed'),
+            inArray(processingJobs.stage, [...STAGES]),
+          ),
+        )
+        .returning({ stage: processingJobs.stage });
+      return rows.map((r) => r.stage as Stage);
+    });
+  },
+
+  /** For when a retry was marked but its jobs could not be added. */
+  async failRetry(ids: { meetingId: string; workspaceId: string }, stages: Stage[]) {
+    await db
+      .update(meetings)
+      .set({ status: 'failed' })
+      .where(forWorkspace(ids.workspaceId)(meetings, eq(meetings.id, ids.meetingId)));
+    if (stages.length) {
+      await db
+        .update(processingJobs)
+        .set({ status: 'failed', error: 'Could not be queued, so try again.' })
+        .where(
+          forWorkspace(ids.workspaceId)(
+            processingJobs,
+            eq(processingJobs.meetingId, ids.meetingId),
+            inArray(processingJobs.stage, stages),
+          ),
+        );
+    }
   },
 
   /** For when a part was marked waiting but its job could not be added. */

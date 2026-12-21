@@ -969,6 +969,7 @@ test('invites, roles and share links; a viewer changes nothing, a stranger sees 
     ['POST', '/meetings/sample'],
     ['POST', `${meetingUrl}/upload-url`],
     ['POST', `${meetingUrl}/upload-complete`],
+    ['POST', `${meetingUrl}/retry`],
     ['POST', `${meetingUrl}/parts/summary/regenerate`],
     ['PATCH', `${meetingUrl}/speakers/${meeting!.id}`, { name: 'x' }],
     ['PATCH', item, { task: 'x' }],
@@ -1185,7 +1186,7 @@ test('progress streams as it changes, and audio is private to its workspace', as
   const next = async () => JSON.parse((await reader.read()).value!.replace('data: ', ''));
   expect(await next()).toEqual({
     status: 'processing',
-    stages: [{ stage: 'transcribe', status: 'active', progress: null }],
+    stages: [{ stage: 'transcribe', status: 'active', progress: null, error: null }],
   });
 
   await db
@@ -1213,6 +1214,66 @@ test('progress streams as it changes, and audio is private to its workspace', as
 
   await server.close(); // must not wait for the open stream
   expect((await reader.read()).done).toBe(true);
+}, 30_000);
+
+test('a failed meeting says why in words for a person, and can be tried again', async () => {
+  const me = await newUser('retry@example.com', '203.0.113.80');
+  const other = await newUser('retry2@example.com', '203.0.113.81');
+  const db = createDb(databaseUrl);
+  const [failed, fine] = await db
+    .insert(meetings)
+    .values([
+      { workspaceId: me.workspaceId, title: 'Broken', status: 'failed' },
+      { workspaceId: me.workspaceId, title: 'Fine', status: 'ready' },
+    ])
+    .returning();
+  const ids = { workspaceId: me.workspaceId, meetingId: failed!.id };
+  await db.insert(processingJobs).values([
+    { ...ids, stage: 'media', status: 'failed', error: 'The file has no audio' },
+    { ...ids, stage: 'transcribe', status: 'waiting' },
+    // Only the four stages are told to the person: this one may hold a raw error text.
+    { ...ids, stage: 'diarize', status: 'failed', error: 'connect ECONNREFUSED secret-host' },
+  ]);
+
+  const server = await buildApp(env, false);
+  const base = await server.listen({ port: 0 });
+  const response = await fetch(`${base}/meetings/${failed!.id}/events`, {
+    headers: { cookie: me.cookie },
+  });
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  const first = (await reader.read()).value!;
+  await reader.cancel();
+  await server.close();
+  expect(first).toContain('The file has no audio');
+  expect(first).not.toContain('secret-host');
+
+  const retry = (cookie: string, id: string) =>
+    app.inject({
+      method: 'POST',
+      url: `/meetings/${id}/retry`,
+      headers: { cookie, origin: 'http://web.test' },
+    });
+  expect((await retry(other.cookie, failed!.id)).statusCode).toBe(409); // not theirs
+  expect((await retry(me.cookie, fine!.id)).statusCode).toBe(409); // nothing failed
+  expect((await retry(me.cookie, failed!.id)).statusCode).toBe(202);
+  expect((await retry(me.cookie, failed!.id)).statusCode).toBe(409); // already queued
+
+  const [after] = await db.select().from(meetings).where(eq(meetings.id, failed!.id));
+  const rows = await db
+    .select()
+    .from(processingJobs)
+    .where(eq(processingJobs.meetingId, failed!.id));
+  await db.$client.end();
+  expect(after!.status).toBe('queued');
+  expect(rows.find((r) => r.stage === 'media')).toMatchObject({ status: 'waiting', error: null });
+
+  // Redis had no job to retry, so the meeting starts over from its first stage.
+  const queue = new Queue('media', { connection: { url: redisUrl } });
+  expect((await queue.getJob(`${failed!.id}-media`))?.data).toEqual({
+    meetingId: failed!.id,
+    workspaceId: me.workspaceId,
+  });
+  await queue.close();
 }, 30_000);
 
 // Last: it stops Postgres.

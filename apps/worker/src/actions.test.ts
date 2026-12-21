@@ -57,6 +57,14 @@ test('a quote is found only if most of its word pairs are there', () => {
   expect(locate('', near, 0)).toBeNull();
 });
 
+test('a quote in Hindi or Nepali is checked word by word, not letter by letter', () => {
+  const said = [line(7000, 'A', 'हम रिपोर्ट शुक्रवार तक भेजें और बजट देखें')];
+  expect(locate('रिपोर्ट शुक्रवार तक भेजें', said, 0)).toBe(7000);
+  // A different word that differs only by a vowel sign, so it was not said.
+  expect(locate('और बजट देखें', said, 0)).toBe(7000);
+  expect(locate('और बजट दिखें', said, 0)).toBeNull();
+});
+
 test('a deadline must be a real date from the meeting date on', () => {
   const { shape } = actionsSchema(0, 60_000, '2026-12-18');
   const ok = (dueDate: string | null) =>

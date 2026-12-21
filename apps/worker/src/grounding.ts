@@ -1,10 +1,13 @@
 import type { Spoken } from './chunking.js';
 
-/** Lower case, letters and digits only: "Send the report!" and "send the  report" match. */
+/**
+ * Lower case, letters and digits only: "Send the report!" and "send the  report" match.
+ * Marks stay, or the vowel signs of Hindi and Nepali would cut every word into pieces.
+ */
 export const squash = (text: string) =>
   text
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .trim();
 
 const FUZZY = 0.8;
