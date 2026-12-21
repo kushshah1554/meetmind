@@ -81,7 +81,7 @@ services:
 
   grafana:
     profiles: [observability]
-    image: grafana/grafana:12.3.1
+    image: grafana/grafana:13.4.0
     environment:
       # Only reachable from this machine, so the dashboard opens without a login.
       GF_AUTH_ANONYMOUS_ENABLED: 'true'
