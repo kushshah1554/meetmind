@@ -5,7 +5,7 @@ import type { Auth } from '../auth.js';
 import { httpError } from '../problem.js';
 import type { SearchRepository } from '../repositories/search.js';
 import type { WorkspaceRepository } from '../repositories/workspaces.js';
-import { requireAuth } from '../require-auth.js';
+import { perUser, requireAuth } from '../require-auth.js';
 import { streamEvents } from './event-stream.js';
 import type { AnswerService } from '../services/answer.js';
 
@@ -37,7 +37,7 @@ export const searchRoutes: FastifyPluginAsyncZod<{
     {
       preHandler: requireAuth(auth, workspaces),
       // Each question is an LLM call, which costs time or money.
-      config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+      config: { rateLimit: { ...perUser, max: 10, timeWindow: '1 minute' } },
       schema: {
         tags: ['search'],
         summary: 'Server-Sent Events: an answer about one meeting, citing its transcript',

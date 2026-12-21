@@ -7,7 +7,7 @@ import {
   type MeetingProgress,
 } from '@meetmind/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { ActionList } from '@/components/action-list';
 import { AskMeeting } from '@/components/ask-meeting';
@@ -20,7 +20,7 @@ import { StageStepper } from '@/components/stage-stepper';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Skeleton, SkeletonList } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
-import { apiGet, useMe } from '@/lib/api';
+import { apiGet, apiSend, useMe } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 const PART_TITLES = {
@@ -120,6 +120,15 @@ export default function MeetingPage() {
     onSuccess: () => setAttempt((n) => n + 1),
   });
 
+  const router = useRouter();
+  const remove = useMutation({
+    mutationFn: () => apiSend('DELETE', `/meetings/${encodeURIComponent(id)}`),
+    onSuccess: () => {
+      client.removeQueries({ queryKey });
+      router.push('/meetings');
+    },
+  });
+
   const regenerate = useMutation({
     mutationFn: async (part: string) => {
       const response = await fetch(
@@ -153,7 +162,22 @@ export default function MeetingPage() {
         >
           Export Markdown
         </a>
+        {!viewer && (
+          <Button
+            variant="outline"
+            disabled={remove.isPending}
+            onClick={() => {
+              if (
+                window.confirm('Delete this meeting, its recording and everything built from it?')
+              )
+                remove.mutate();
+            }}
+          >
+            Delete meeting
+          </Button>
+        )}
       </div>
+      {remove.isError && <p role="alert">{remove.error.message}</p>}
       {progress && (
         <StageStepper
           {...progress}

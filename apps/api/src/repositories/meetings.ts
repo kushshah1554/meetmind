@@ -10,6 +10,8 @@ import {
   mediaFiles,
   meetings,
   processingJobs,
+  qaMessages,
+  qaThreads,
   speakers,
   sql,
   summaries,
@@ -369,6 +371,42 @@ export const meetingRepository = (db: ReturnType<typeof createDb>) => ({
       .where(forWorkspace(workspaceId)(meetings, eq(meetings.id, meetingId)));
     return row;
   },
+
+  async exists(meetingId: string, workspaceId: string) {
+    const [row] = await db
+      .select({ id: meetings.id })
+      .from(meetings)
+      .where(forWorkspace(workspaceId)(meetings, eq(meetings.id, meetingId)));
+    return !!row;
+  },
+
+  /**
+   * Rows that belong to the meeting (segments, summaries, embeddings, ...) go with it. So do
+   * questions across all meetings whose answer quotes it: their text is its text.
+   */
+  deleteMeeting: (meetingId: string, workspaceId: string) =>
+    db.transaction(async (tx) => {
+      await tx.delete(qaThreads).where(
+        and(
+          eq(qaThreads.workspaceId, workspaceId),
+          inArray(
+            qaThreads.id,
+            tx
+              .select({ id: qaMessages.threadId })
+              .from(qaMessages)
+              .where(
+                and(
+                  eq(qaMessages.workspaceId, workspaceId),
+                  sql`${qaMessages.citations} @> ${JSON.stringify([{ meetingId }])}::jsonb`,
+                ),
+              ),
+          ),
+        ),
+      );
+      await tx
+        .delete(meetings)
+        .where(forWorkspace(workspaceId)(meetings, eq(meetings.id, meetingId)));
+    }),
 
   setUploadId: (fileId: string, workspaceId: string, uploadId: string) =>
     db

@@ -118,6 +118,8 @@ export const verifications = pgTable(
 export const workspaces = pgTable('workspaces', {
   id: id(),
   name: text().notNull(),
+  /** Recordings older than this many days are deleted; the transcript stays. Null keeps them. */
+  audioRetentionDays: integer(),
   createdAt: createdAt(),
 });
 

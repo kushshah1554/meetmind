@@ -2,8 +2,12 @@ import { randomUUID } from 'node:crypto';
 import {
   CompleteMultipartUploadCommand,
   CreateMultipartUploadCommand,
+  AbortMultipartUploadCommand,
   DeleteObjectCommand,
+  DeleteObjectsCommand,
+  GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   ListPartsCommand,
   PutObjectCommand,
   UploadPartCommand,
@@ -14,6 +18,7 @@ import { MULTIPART_THRESHOLD_BYTES, PART_SIZE_BYTES, uploadTypeFor } from '@meet
 import { meetingFlow, type StageData } from '@meetmind/shared/queue';
 import { httpError } from '../problem.js';
 import type { MeetingRepository } from '../repositories/meetings.js';
+import { looksLike } from './magic.js';
 
 const URL_TTL_SECONDS = 15 * 60;
 // Signing these headers makes storage itself refuse a different size or type.
@@ -34,6 +39,8 @@ export function uploadService(
   s3: S3Client,
   bucket: string,
   enqueue: (flow: ReturnType<typeof meetingFlow>) => Promise<unknown>,
+  /** Removes the meeting's stage jobs: their data holds finished chunks of transcript text. */
+  dropJobs: (meetingId: string) => Promise<unknown>,
 ) {
   // Before the status changes: if Redis is down, the client can simply call complete again.
   const queueProcessing = async (data: StageData) => {
@@ -167,8 +174,55 @@ export function uploadService(
         await meetings.finishUpload(meetingId, workspaceId, 'failed');
         throw httpError(422, 'The uploaded file does not match what was announced');
       }
+      // The announced type came from the file name; the first bytes say what the file is.
+      const first = await s3.send(new GetObjectCommand({ ...object, Range: 'bytes=0-15' }));
+      if (!looksLike(file.mime, await first.Body!.transformToByteArray())) {
+        await s3.send(new DeleteObjectCommand(object));
+        await meetings.finishUpload(meetingId, workspaceId, 'failed');
+        throw httpError(422, 'The file is not the kind of recording its name says');
+      }
       await queueProcessing({ meetingId, workspaceId });
       await meetings.finishUpload(meetingId, workspaceId, 'queued');
+    },
+
+    /**
+     * Deletes everything stored for a meeting, then the meeting itself. Storage goes first: if
+     * the database went first, a failure here would leave audio that nothing points to.
+     */
+    async remove(meetingId: string, workspaceId: string) {
+      if (!(await meetings.exists(meetingId, workspaceId))) throw httpError(404, 'No such meeting');
+      const upload = await meetings.findUpload(meetingId, workspaceId);
+      if (upload?.file.uploadId) {
+        await s3
+          .send(
+            new AbortMultipartUploadCommand({
+              Bucket: bucket,
+              Key: upload.file.storageKey,
+              UploadId: upload.file.uploadId,
+            }),
+          )
+          .catch((error) => {
+            if (!named(error, 'NoSuchUpload')) throw error;
+          });
+      }
+      const Prefix = `workspaces/${workspaceId}/meetings/${meetingId}/`;
+      let token: string | undefined;
+      do {
+        const page = await s3.send(
+          new ListObjectsV2Command({ Bucket: bucket, Prefix, ContinuationToken: token }),
+        );
+        if (page.Contents?.length) {
+          await s3.send(
+            new DeleteObjectsCommand({
+              Bucket: bucket,
+              Delete: { Objects: page.Contents.map(({ Key }) => ({ Key })), Quiet: true },
+            }),
+          );
+        }
+        token = page.NextContinuationToken;
+      } while (token);
+      await dropJobs(meetingId);
+      await meetings.deleteMeeting(meetingId, workspaceId);
     },
   };
 }

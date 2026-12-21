@@ -18,7 +18,7 @@ import {
 } from 'fastify-type-provider-zod';
 import { Redis } from 'ioredis';
 import { createAuth } from './auth.js';
-import { errorHandler, PROBLEM_TYPE, problem } from './problem.js';
+import { errorHandler, httpError, PROBLEM_TYPE, problem } from './problem.js';
 import { healthRepository } from './repositories/health.js';
 import { meetingRepository } from './repositories/meetings.js';
 import { qaRepository } from './repositories/qa.js';
@@ -95,6 +95,14 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
     await db.$client.end();
   });
 
+  // CSRF: the session cookie is SameSite=Lax, and these methods always get a CORS preflight. This
+  // check refuses the rest outright: a browser tells the truth about where a request came from.
+  app.addHook('onRequest', async (request) => {
+    const { origin } = request.headers;
+    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method) || !origin) return;
+    if (origin !== env.WEB_ORIGIN) throw httpError(403, 'Requests must come from the web app');
+  });
+
   await app.register(helmet);
   await app.register(cors, { origin: env.WEB_ORIGIN, credentials: true });
   await app.register(swagger, {
@@ -111,7 +119,14 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
   await app.register(authRoutes, { auth, baseUrl: env.WEB_ORIGIN });
   await app.register(meRoutes, { auth, workspaces });
   const meetings = meetingRepository(db);
-  const uploads = uploadService(meetings, s3, env.S3_BUCKET, (flow) => flows.add(flow));
+  const uploads = uploadService(
+    meetings,
+    s3,
+    env.S3_BUCKET,
+    (flow) => flows.add(flow),
+    // A job a worker holds cannot be removed; it ends on its own once the meeting is gone.
+    (meetingId) => Promise.all(queues.map((q) => q.remove(`${meetingId}-${q.name}`))),
+  );
   const playback = playbackService(s3, env.S3_BUCKET);
   const analyzeQueue = queues.find((q) => q.name === 'analyze')!;
   const embedQueue = queues.find((q) => q.name === 'embed')!;

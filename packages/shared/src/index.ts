@@ -18,6 +18,10 @@ export const workspaceSchema = z.object({
   id: z.string(),
   name: z.string(),
   role: z.enum(['owner', 'member', 'viewer']),
+  audioRetentionDays: z.number().nullable(),
+});
+export const retentionSchema = z.object({
+  audioRetentionDays: z.number().int().min(1).max(3650).nullable(),
 });
 
 export const meSchema = z.object({

@@ -4,7 +4,7 @@ Start it with `docker compose --profile observability up -d`, then set these in 
 `pnpm dev`:
 
 ```
-WORKER_METRICS_HOST=0.0.0.0              # Prometheus runs in Docker, so it reaches the host over the bridge
+WORKER_METRICS_HOST=172.17.0.1           # docker0's address (`ip addr show docker0`); not 0.0.0.0
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 ```
 
@@ -14,8 +14,9 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 | Traces                                   | http://localhost:16686 (Jaeger)                                        |
 | Metrics, alert state                     | http://localhost:9090 (Prometheus); worker's raw `/metrics` on `:9464` |
 
-`0.0.0.0` makes the worker's metrics readable from your network. They hold counts and times with
-stage, model and prompt-version labels only: no ids, text or keys. Close the port if that matters.
+The worker's metrics are then reachable from containers on this machine but not from your network
+(the default, 127.0.0.1, is not reachable from Docker). They hold counts and times with stage, model
+and prompt-version labels only: no ids, text or keys.
 
 ## Finding where a slow meeting spent its time
 

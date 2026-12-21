@@ -1,6 +1,11 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { CreateBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  CreateBucketCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import {
   createDb,
   eq,
@@ -11,6 +16,8 @@ import {
   actionItems,
   retrievalChunks,
   decisions,
+  qaMessages,
+  qaThreads,
   speakers,
   shareLinks,
   summaries,
@@ -274,6 +281,24 @@ const create = (cookie: string, filename: string, size: number) =>
   post('/meetings', { filename, size }, { cookie });
 const finish = (cookie: string, id: string) =>
   post(`/meetings/${id}/upload-complete`, {}, { cookie });
+const isStored = async (key: string) => {
+  const client = new S3Client({
+    endpoint: env.S3_ENDPOINT,
+    region: 'us-east-1',
+    forcePathStyle: true,
+    credentials: { accessKeyId: 'test', secretAccessKey: 'test-secret' },
+  });
+  try {
+    await client.send(new HeadObjectCommand({ Bucket: 'test', Key: key }));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    client.destroy();
+  }
+};
+// The first bytes of an MP3 with an ID3 tag; the rest of these test files is filler.
+const MP3 = Buffer.from('ID3\x03\x00');
 const put = (url: string, body: Buffer<ArrayBuffer>, contentType?: string) =>
   fetch(url, {
     method: 'PUT',
@@ -303,8 +328,8 @@ test('small upload: storage enforces size, completion is verified and workspace-
   expect((await finish(me.cookie, meetingId)).statusCode).toBe(409); // nothing uploaded yet
   expect((await finish(other.cookie, meetingId)).statusCode).toBe(404);
   expect((await put(upload.url, Buffer.from('too long'), 'audio/mpeg')).ok).toBe(false);
-  expect((await put(upload.url, Buffer.from('12345'), 'text/html')).ok).toBe(false);
-  expect((await put(upload.url, Buffer.from('12345'), 'audio/mpeg')).ok).toBe(true);
+  expect((await put(upload.url, MP3, 'text/html')).ok).toBe(false);
+  expect((await put(upload.url, MP3, 'audio/mpeg')).ok).toBe(true);
 
   expect((await finish(me.cookie, meetingId)).statusCode).toBe(204);
   expect(await statusOf(me.cookie, meetingId)).toBe('queued');
@@ -336,9 +361,98 @@ test('a stored object that differs from what was announced is rejected', async (
   expect(await statusOf(me.cookie, meetingId)).toBe('failed');
 });
 
+test('a file whose first bytes are not its announced type is rejected and removed', async () => {
+  const me = await newUser('sniff@example.com', '203.0.113.34');
+  const { meetingId, upload } = (await create(me.cookie, 'a.mp3', 5)).json();
+  expect((await put(upload.url, Buffer.from('<?php'), 'audio/mpeg')).ok).toBe(true);
+  expect((await finish(me.cookie, meetingId)).statusCode).toBe(422);
+  expect(await statusOf(me.cookie, meetingId)).toBe('failed');
+  expect(await isStored(`workspaces/${me.workspaceId}/meetings/${meetingId}/raw`)).toBe(false);
+}, 30_000);
+
+test('a meeting is deleted with its files and everything built from it', async () => {
+  const me = await newUser('del@example.com', '203.0.113.35');
+  const other = await newUser('del2@example.com', '203.0.113.36');
+  const { meetingId, upload } = (await create(me.cookie, 'a.mp3', 5)).json();
+  await put(upload.url, MP3, 'audio/mpeg');
+  expect((await finish(me.cookie, meetingId)).statusCode).toBe(204);
+  const key = `workspaces/${me.workspaceId}/meetings/${meetingId}/raw`;
+  expect(await isStored(key)).toBe(true);
+  const mediaQueue = new Queue('media', { connection: { url: redisUrl } });
+  expect(await mediaQueue.getJob(`${meetingId}-media`)).toBeTruthy();
+  const db = createDb(databaseUrl);
+  await db.insert(transcriptSegments).values({
+    workspaceId: me.workspaceId,
+    meetingId,
+    startMs: 0,
+    endMs: 1000,
+    text: 'secret words',
+    confidence: 1,
+  });
+
+  // A question across all meetings that quotes this meeting, and one that does not.
+  const userId = (
+    await db.select().from(memberships).where(eq(memberships.workspaceId, me.workspaceId))
+  )[0]!.userId;
+  const thread = async (cited: string) => {
+    const [t] = await db
+      .insert(qaThreads)
+      .values({ workspaceId: me.workspaceId, userId })
+      .returning();
+    await db.insert(qaMessages).values({
+      workspaceId: me.workspaceId,
+      threadId: t!.id,
+      role: 'assistant',
+      content: 'They fear overspending [1].',
+      citations: [{ n: 1, text: 'secret words', startMs: 0, speakers: [], meetingId: cited }],
+    });
+    return t!.id;
+  };
+  const quoting = await thread(meetingId);
+  const unrelated = await thread('00000000-0000-4000-8000-000000000000');
+
+  const remove = (cookie: string) =>
+    app.inject({ method: 'DELETE', url: `/meetings/${meetingId}`, headers: { cookie } });
+  expect((await remove(other.cookie)).statusCode).toBe(404);
+  expect((await remove(me.cookie)).statusCode).toBe(204);
+  expect((await remove(me.cookie)).statusCode).toBe(404);
+
+  expect((await db.select().from(qaThreads)).map((t) => t.id)).not.toContain(quoting);
+  expect((await db.select().from(qaThreads)).map((t) => t.id)).toContain(unrelated);
+  expect(await db.select().from(meetings).where(eq(meetings.id, meetingId))).toEqual([]);
+  expect(await db.select().from(mediaFiles).where(eq(mediaFiles.meetingId, meetingId))).toEqual([]);
+  expect(
+    await db.select().from(transcriptSegments).where(eq(transcriptSegments.meetingId, meetingId)),
+  ).toEqual([]);
+  await db.$client.end();
+  expect(await isStored(key)).toBe(false);
+  expect(await mediaQueue.getJob(`${meetingId}-media`)).toBeUndefined();
+  await mediaQueue.close();
+}, 30_000);
+
+test('uploads are limited per person, and only the web app may send changes', async () => {
+  const me = await newUser('limit@example.com', '203.0.113.37');
+  const other = await newUser('limit2@example.com', '203.0.113.37'); // same address
+  const codes = [];
+  for (let i = 0; i < 21; i++) codes.push((await create(me.cookie, 'a.mp3', 5)).statusCode);
+  expect(codes).toEqual([...Array(20).fill(201), 429]);
+  expect((await create(other.cookie, 'a.mp3', 5)).statusCode).toBe(201);
+
+  const from = (origin?: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/meetings/sample',
+      headers: { cookie: other.cookie, ...(origin && { origin }) },
+    });
+  expect((await from('http://evil.test')).statusCode).toBe(403);
+  expect((await from('http://web.test')).statusCode).toBe(201);
+  expect((await from()).statusCode).toBe(201); // not a browser
+}, 60_000);
+
 test('large upload goes in parts and resumes with only the missing ones', async () => {
   const me = await newUser('big@example.com', '203.0.113.33');
   const file = Buffer.alloc(101 * 1024 * 1024, 7);
+  file.write('ftyp', 4); // an MP4 box
   const { meetingId, upload } = (await create(me.cookie, 'long.mp4', file.length)).json();
   expect(upload).toMatchObject({ type: 'multipart', uploaded: [] });
   expect(upload.parts).toHaveLength(11);
@@ -366,7 +480,7 @@ test('large upload goes in parts and resumes with only the missing ones', async 
 test('a completed upload is queued as one job per stage', async () => {
   const me = await newUser('queue@example.com', '203.0.113.40');
   const { meetingId, upload } = (await create(me.cookie, 'a.mp3', 5)).json();
-  await put(upload.url, Buffer.from('12345'), 'audio/mpeg');
+  await put(upload.url, MP3, 'audio/mpeg');
   expect((await finish(me.cookie, meetingId)).statusCode).toBe(204);
 
   const db = createDb(databaseUrl);
@@ -970,6 +1084,7 @@ test('invites, roles and share links; a viewer changes nothing, a stranger sees 
     ['POST', `${meetingUrl}/upload-url`],
     ['POST', `${meetingUrl}/upload-complete`],
     ['POST', `${meetingUrl}/retry`],
+    ['DELETE', meetingUrl],
     ['POST', `${meetingUrl}/parts/summary/regenerate`],
     ['PATCH', `${meetingUrl}/speakers/${meeting!.id}`, { name: 'x' }],
     ['PATCH', item, { task: 'x' }],
@@ -979,6 +1094,7 @@ test('invites, roles and share links; a viewer changes nothing, a stranger sees 
     ['POST', `${meetingUrl}/emails/send-test`, email],
     ['POST', `${meetingUrl}/shares`, days],
     ['DELETE', `${meetingUrl}/shares/${meeting!.id}`],
+    ['PATCH', '/workspace', { audioRetentionDays: 30 }],
     ['PATCH', `/workspace/members/${boss.workspaceId}`, { role: 'viewer' }],
     ['DELETE', `/workspace/members/${boss.workspaceId}`],
     ['POST', '/workspace/invites', { role: 'member' }],

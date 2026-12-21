@@ -6,7 +6,7 @@ import { httpError } from '../problem.js';
 import type { QaRepository, Sources } from '../repositories/qa.js';
 import type { SearchRepository } from '../repositories/search.js';
 import type { WorkspaceRepository } from '../repositories/workspaces.js';
-import { requireAuth } from '../require-auth.js';
+import { perUser, requireAuth } from '../require-auth.js';
 import type { AnswerService, Turn } from '../services/answer.js';
 import { parseFilters } from '../services/filters.js';
 import { streamEvents } from './event-stream.js';
@@ -28,7 +28,7 @@ export const askRoutes: FastifyPluginAsyncZod<{
     '/ask',
     {
       preHandler,
-      config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+      config: { rateLimit: { ...perUser, max: 10, timeWindow: '1 minute' } },
       schema: {
         tags: ['search'],
         summary: 'Server-Sent Events: an answer about all meetings, citing them',

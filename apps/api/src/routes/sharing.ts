@@ -5,6 +5,7 @@ import {
   createShareSchema,
   inviteSchema,
   memberListSchema,
+  retentionSchema,
   sharedMeetingSchema,
   shareListSchema,
   tokenSchema,
@@ -42,6 +43,23 @@ export const sharingRoutes: FastifyPluginAsyncZod<{
   function changeable(workspaceId: string, userId: string) {
     if (userId === workspaceId) throw httpError(409, 'This workspace belongs to that person');
   }
+
+  app.patch(
+    '/workspace',
+    {
+      preHandler: owner,
+      schema: {
+        tags: ['workspace'],
+        summary: 'Delete recordings older than this many days (null keeps them)',
+        body: retentionSchema,
+        response: { 204: z.null() },
+      },
+    },
+    async (request, reply) => {
+      await workspaces.setRetention(request.workspaceId, request.body.audioRetentionDays);
+      return reply.code(204).send(null);
+    },
+  );
 
   app.get(
     '/workspace/members',

@@ -1,0 +1,2 @@
+# The e2e stack's BETTER_AUTH_SECRET is a throwaway value for a test server, not a credential.
+a1edbc25fe7019b9760950fba2365482de5d6e3f:e2e/stack.mjs:generic-api-key:41

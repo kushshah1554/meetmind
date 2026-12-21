@@ -41,7 +41,15 @@ export default function SettingsPage() {
     mutationFn: () => apiSend('DELETE', '/workspace/invites'),
     onSuccess: () => invite.reset(),
   });
-  const failed = members.error ?? change.error ?? invite.error ?? revoke.error;
+  const retention = useMutation({
+    mutationFn: (days: number | null) =>
+      apiSend('PATCH', '/workspace', { audioRetentionDays: days }),
+    onSuccess: () => {
+      toast('Saved.');
+      return client.invalidateQueries({ queryKey: ['me'] });
+    },
+  });
+  const failed = members.error ?? change.error ?? invite.error ?? revoke.error ?? retention.error;
 
   return (
     <div className="max-w-2xl space-y-6">
@@ -84,6 +92,29 @@ export default function SettingsPage() {
                 );
               })}
             </ul>
+          </section>
+          <section aria-label="Recordings" className="space-y-2">
+            <h2 className="font-semibold">Recordings</h2>
+            <label className="flex items-center gap-2 text-sm">
+              Delete recordings after
+              <select
+                className={selectClass}
+                value={me.workspace.audioRetentionDays ?? ''}
+                disabled={retention.isPending}
+                onChange={(e) => retention.mutate(e.target.value ? Number(e.target.value) : null)}
+              >
+                <option value="">never</option>
+                {[7, 30, 90, 365].map((d) => (
+                  <option key={d} value={d}>
+                    {d} days
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="text-sm text-muted-foreground">
+              Only the audio and video go. Transcripts, summaries and search stay until you delete
+              the meeting.
+            </p>
           </section>
           <section aria-label="Invite" className="space-y-2">
             <h2 className="font-semibold">Invite someone</h2>

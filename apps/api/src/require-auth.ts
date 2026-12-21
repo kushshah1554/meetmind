@@ -35,6 +35,15 @@ export const requireAuth =
     request.workspaceId = request.workspace.id;
   };
 
+/**
+ * For a route's `config.rateLimit`: counts per signed-in user instead of per address. The limit
+ * then has to run after requireAuth, which sets the user.
+ */
+export const perUser = {
+  hook: 'preHandler' as const,
+  keyGenerator: (request: FastifyRequest) => request.user.id,
+};
+
 // Both run after requireAuth.
 export const requireWriter = async (request: FastifyRequest) => {
   if (request.workspace.role === 'viewer') throw httpError(403, 'Viewers cannot make changes');

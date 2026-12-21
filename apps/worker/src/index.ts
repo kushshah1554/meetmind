@@ -10,6 +10,7 @@ import { mediaStage } from './media.js';
 import { ollamaEmbedder } from '@meetmind/llm';
 import { type Handler, startWorkers } from './processing.js';
 import { groqProvider, localDiarizer, localProvider } from './providers.js';
+import { expireAudio } from './retention.js';
 import { sweepLost } from './sweep.js';
 import { observeLlmCall, startTelemetry } from './telemetry.js';
 import { transcribeStage } from './transcribe.js';
@@ -89,6 +90,13 @@ const sweeper = sweepLost({
   everyMs: 5 * 60_000,
 });
 void sweeper.start();
+// Recordings past a workspace's retention are deleted; an hour is fine for a setting in days.
+const expire = () =>
+  expireAudio({ db, s3, bucket: env.S3_BUCKET }).catch((err) =>
+    console.error('worker: could not delete expired recordings', err.message),
+  );
+void expire();
+const expiry = setInterval(expire, 60 * 60_000);
 console.log(`worker: listening on ${STAGES.join(', ')}; transcribing with ${provider.name}`);
 
 // Longer than this and BullMQ's stalled check hands the job to another worker.
@@ -100,6 +108,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     stopping = true;
     console.log(`worker: ${signal}, finishing current jobs`);
     setTimeout(() => process.exit(1), SHUTDOWN_MS).unref();
+    clearInterval(expiry);
     void Promise.all([workers.close(), sweeper.close(), stopTelemetry()])
       .then(() => db.$client.end())
       .then(() => publisher.disconnect())

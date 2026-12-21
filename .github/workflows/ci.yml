@@ -37,6 +37,32 @@ jobs:
       # Testcontainers starts Postgres, Redis and storage on the runner's Docker.
       - run: pnpm test
 
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Production dependencies only; a moderate finding in a dev tool does not stop a merge.
+      - run: pnpm audit --prod --audit-level high
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the whole history: a secret removed later is still in it
+      # The image, not the Action: the Action needs a licence for organisations.
+      - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.0 git /repo --redact -v
+
   e2e:
     name: End-to-end
     runs-on: ubuntu-latest

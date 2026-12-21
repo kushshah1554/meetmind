@@ -5,7 +5,12 @@ type User = { id: string; name: string };
 export const workspaceRepository = (db: ReturnType<typeof createDb>) => {
   const listFor = (userId: string) =>
     db
-      .select({ id: workspaces.id, name: workspaces.name, role: memberships.role })
+      .select({
+        id: workspaces.id,
+        name: workspaces.name,
+        role: memberships.role,
+        audioRetentionDays: workspaces.audioRetentionDays,
+      })
       .from(memberships)
       .innerJoin(workspaces, eq(workspaces.id, memberships.workspaceId))
       .where(eq(memberships.userId, userId))
@@ -27,6 +32,8 @@ export const workspaceRepository = (db: ReturnType<typeof createDb>) => {
 
   return {
     ensurePersonal,
+    setRetention: (workspaceId: string, audioRetentionDays: number | null) =>
+      db.update(workspaces).set({ audioRetentionDays }).where(eq(workspaces.id, workspaceId)),
     /**
      * The user's workspaces and the one to act in: `preferred` if they belong to it, else the
      * oldest. Also repairs a user whose signup hook never ran.

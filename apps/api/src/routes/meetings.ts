@@ -17,7 +17,7 @@ import type { Auth } from '../auth.js';
 import { httpError, problemSchema } from '../problem.js';
 import type { MeetingRepository } from '../repositories/meetings.js';
 import type { WorkspaceRepository } from '../repositories/workspaces.js';
-import { requireAuth, requireWriter } from '../require-auth.js';
+import { perUser, requireAuth, requireWriter } from '../require-auth.js';
 import { meetingMarkdown } from '../services/export.js';
 import type { PlaybackService } from '../services/playback.js';
 import type { ProgressFeed } from '../services/progress.js';
@@ -56,6 +56,8 @@ export const meetingRoutes: FastifyPluginAsyncZod<{
     '/meetings',
     {
       preHandler: writer,
+      // Per person, not per address: one account must not fill the storage from many.
+      config: { rateLimit: { ...perUser, max: 20, timeWindow: '1 hour' } },
       schema: {
         tags: ['meetings'],
         summary: 'Create a meeting and get URLs to upload its recording straight to storage',
@@ -117,6 +119,23 @@ export const meetingRoutes: FastifyPluginAsyncZod<{
     },
     async (request, reply) => {
       await uploads.complete(request.params.id, request.workspaceId);
+      return reply.code(204).send(null);
+    },
+  );
+
+  app.delete(
+    '/meetings/:id',
+    {
+      preHandler: writer,
+      schema: {
+        tags: ['meetings'],
+        summary: 'Delete a meeting with its recording, transcript, summaries and search index',
+        params,
+        response: { 204: z.null() },
+      },
+    },
+    async (request, reply) => {
+      await uploads.remove(request.params.id, request.workspaceId);
       return reply.code(204).send(null);
     },
   );
