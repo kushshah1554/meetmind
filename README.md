@@ -88,6 +88,10 @@ Speech is transcribed by `services/transcriber` with the model named in `WHISPER
 
 To use Groq's hosted Whisper instead, set `TRANSCRIPTION_PROVIDER=groq` and `GROQ_API_KEY` in `.env`; your audio is then sent to Groq. There is no automatic fallback between the two.
 
+### Observability
+
+Metrics, traces and a Grafana dashboard are optional: `docker compose --profile observability up -d`, then see [docs/observability.md](docs/observability.md).
+
 ### Language model
 
 To run Ollama on an NVIDIA GPU (much faster), install the host's nvidia-container-toolkit and start it with `docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d ollama`.

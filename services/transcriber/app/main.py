@@ -2,6 +2,7 @@ import logging
 import os
 import tempfile
 import threading
+import time
 from contextlib import asynccontextmanager, contextmanager
 from typing import Annotated
 
@@ -104,6 +105,26 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="MeetMind transcriber", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def log_timing(request: Request, call_next):
+    """One line per request with the worker's trace id, to find a slow chunk in the trace."""
+    started = time.perf_counter()
+    response = await call_next(request)
+    # traceparent is "00-<trace id>-<span id>-01"; only ids and times are logged, never content.
+    trace_id = request.headers.get("traceparent", "-").split("-")[1:2] or ["-"]
+    log.info(
+        "%s %s -> %s in %.1fs trace=%s",
+        request.method,
+        request.url.path,
+        response.status_code,
+        time.perf_counter() - started,
+        trace_id[0],
+    )
+    return response
+
+
 # One transcription at a time: each already uses every core, and memory is tight.
 busy = threading.Lock()
 # Its own lock, so that a search never waits for a transcription to finish.

@@ -11,9 +11,16 @@ import { ollamaEmbedder } from '@meetmind/llm';
 import { type Handler, startWorkers } from './processing.js';
 import { groqProvider, localDiarizer, localProvider } from './providers.js';
 import { sweepLost } from './sweep.js';
+import { observeLlmCall, startTelemetry } from './telemetry.js';
 import { transcribeStage } from './transcribe.js';
 
 const env = loadEnv();
+const stopTelemetry = startTelemetry({
+  port: env.WORKER_METRICS_PORT,
+  host: env.WORKER_METRICS_HOST,
+  connection: { url: env.REDIS_URL, maxRetriesPerRequest: null },
+  otlpEndpoint: env.OTEL_EXPORTER_OTLP_ENDPOINT,
+});
 const db = createDb(env.DATABASE_URL);
 db.$client.on('error', (err) => console.error('worker: database', err.message));
 
@@ -42,7 +49,7 @@ const provider =
 const embed = embedStage({ db, embed: ollamaEmbedder(env.OLLAMA_URL) });
 const analyze = analyzeStage({
   db,
-  llm: llmFromEnv(env, db),
+  llm: llmFromEnv(env, db, observeLlmCall),
   embed: ollamaEmbedder(env.OLLAMA_URL),
   notify,
 });
@@ -93,7 +100,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     stopping = true;
     console.log(`worker: ${signal}, finishing current jobs`);
     setTimeout(() => process.exit(1), SHUTDOWN_MS).unref();
-    void Promise.all([workers.close(), sweeper.close()])
+    void Promise.all([workers.close(), sweeper.close(), stopTelemetry()])
       .then(() => db.$client.end())
       .then(() => publisher.disconnect())
       .then(() => process.exit(0));

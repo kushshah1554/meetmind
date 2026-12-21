@@ -190,7 +190,12 @@ const DEFAULT_MODELS: Record<ProviderName, Record<LlmTask, string>> = {
   gemini: { extract: 'gemini-3.5-flash-lite', summary: 'gemini-3.8-flash' },
 };
 
-export function llmFromEnv(env: Env, db: ReturnType<typeof createDb>) {
+/** `observe` sees every call after it is recorded, for metrics. It must not throw. */
+export function llmFromEnv(
+  env: Env,
+  db: ReturnType<typeof createDb>,
+  observe?: (call: CallRecord) => void,
+) {
   const adapter = (task: LlmTask) => {
     const { provider, model = DEFAULT_MODELS[provider][task] } = env.LLM[task];
     if (provider === 'groq') return groqAdapter(env.GROQ_API_KEY!, model);
@@ -200,6 +205,7 @@ export function llmFromEnv(env: Env, db: ReturnType<typeof createDb>) {
   return createLlm({
     adapters: { extract: adapter('extract'), summary: adapter('summary') },
     record: async (call) => {
+      observe?.(call);
       const [row] = await db.insert(llmCalls).values(call).returning({ id: llmCalls.id });
       return row!.id;
     },

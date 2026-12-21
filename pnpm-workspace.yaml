@@ -9,3 +9,7 @@ allowBuilds:
   msgpackr-extract: false
   protobufjs: false
   ssh2: false
+# One copy for the whole workspace: it is an optional peer of drizzle-orm, so two versions
+# would give the worker its own drizzle-orm and break the shared database types.
+overrides:
+  '@opentelemetry/api': ^1.10.0

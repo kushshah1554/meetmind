@@ -27,9 +27,14 @@
     "@meetmind/db": "workspace:*",
     "@meetmind/llm": "workspace:*",
     "@meetmind/shared": "workspace:*",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/context-async-hooks": "^3.2.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.303.0",
+    "@opentelemetry/sdk-trace-base": "^2.12.0",
     "bullmq": "6.7.15",
     "drizzle-orm": "0.45.4",
     "ioredis": "^6.2.0",
+    "prom-client": "^15.1.3",
     "zod": "^4.6.7"
   }
 }

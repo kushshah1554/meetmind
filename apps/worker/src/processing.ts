@@ -2,6 +2,7 @@ import { and, createDb, eq, inArray, meetings, processingJobs } from '@meetmind/
 import type { MeetingStatus } from '@meetmind/shared';
 import { STAGES, type Stage, type StageData } from '@meetmind/shared/queue';
 import { type ConnectionOptions, type Job, UnrecoverableError, Worker } from 'bullmq';
+import { jobFailures, jobSeconds, traced } from './telemetry.js';
 
 /** Partial results kept on the job, so that running it again can skip finished work. */
 export type Checkpoint = {
@@ -132,9 +133,17 @@ export function startWorkers(options: {
             await job.updateData({ ...job.data, done });
           },
         };
+        const started = performance.now();
+        let outcome = 'ok';
         try {
-          await Promise.race([handlers[stage](job.data, signal, checkpoint), timedOut]);
+          await traced(
+            job.data.meetingId,
+            `stage ${stage}`,
+            { stage, attempt: job.attemptsMade + 1, ...(job.data.part && { part: job.data.part }) },
+            () => Promise.race([handlers[stage](job.data, signal, checkpoint), timedOut]),
+          );
         } catch (error) {
+          outcome = error instanceof RateLimited ? 'rate_limited' : 'error';
           if (!(error instanceof RateLimited)) throw error;
           console.warn(`worker: ${job.id}: ${error.message}`);
           if (track) {
@@ -147,6 +156,8 @@ export function startWorkers(options: {
           // Holds back the whole queue: the limit belongs to the account, not to this job.
           await worker.rateLimit(error.retryAfterMs);
           throw Worker.RateLimitError();
+        } finally {
+          jobSeconds.observe({ stage, outcome }, (performance.now() - started) / 1000);
         }
 
         if (!track) return;
@@ -163,7 +174,9 @@ export function startWorkers(options: {
 
     // An event rather than a catch block: it also covers jobs that stalled once too often.
     worker.on('failed', (job: Job<StageData> | undefined, error) => {
-      if (!job || job.data.part || job.data.reindex) return;
+      if (!job) return;
+      jobFailures.inc({ stage, final: String(job.finishedOn !== undefined) });
+      if (job.data.part || job.data.reindex) return;
       const final = job.finishedOn !== undefined;
       console.error(`worker: ${job.id} failed${final ? '' : ', will retry'}: ${error.message}`);
       const write = (async () => {

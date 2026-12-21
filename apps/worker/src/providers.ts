@@ -4,6 +4,7 @@ import { GetObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { UnrecoverableError } from 'bullmq';
 import { z } from 'zod';
 import { RateLimited } from './processing.js';
+import { traceparent } from './telemetry.js';
 import type { Turn } from './speakers.js';
 
 /** All times are from the start of the meeting, not of the chunk. */
@@ -38,7 +39,9 @@ const localSchema = z.object({
 // Not fetch: it gives up after 5 minutes without an answer, and a chunk can take longer.
 function postJson(url: URL, body: unknown, signal: AbortSignal) {
   return new Promise<{ status: number; body: string }>((resolve, reject) => {
-    const headers = { 'content-type': 'application/json' };
+    // The Python service logs the trace id, so a slow chunk there can be found from the trace.
+    const trace = traceparent();
+    const headers = { 'content-type': 'application/json', ...(trace && { traceparent: trace }) };
     const req = request(url, { method: 'POST', headers, signal }, (res) => {
       text(res).then((answer) => resolve({ status: res.statusCode!, body: answer }), reject);
     });

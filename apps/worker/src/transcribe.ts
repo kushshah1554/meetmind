@@ -14,6 +14,7 @@ import { OVERLAP_S } from './media.js';
 import { mergeParts } from './merge.js';
 import type { Handler } from './processing.js';
 import type { Diarizer, Segment, TranscriptionProvider } from './providers.js';
+import { traced, transcriptionRtf } from './telemetry.js';
 import { assignSpeakers, type Labelled } from './speakers.js';
 
 // Leaves room in the stage's own timeout, so a stuck diarization cannot fail the meeting.
@@ -68,7 +69,19 @@ export function transcribeStage(deps: {
       const key = `${provider.name}:${part.storageKey}`;
       let segments = checkpoint.done[key] as Segment[] | undefined;
       if (!segments) {
-        segments = await provider.transcribe(part, signal);
+        const started = performance.now();
+        segments = await traced(meetingId, 'transcribe chunk', { provider: provider.name }, () =>
+          provider.transcribe(part, signal),
+        );
+        // shortcut: the audio length is taken from the last word, so trailing silence makes the
+        // factor look a little worse than it is; store the chunk length if that ever matters.
+        const audioS = ((segments.at(-1)?.endMs ?? 0) - part.offsetMs) / 1000;
+        if (audioS > 0) {
+          transcriptionRtf.observe(
+            { provider: provider.name },
+            (performance.now() - started) / 1000 / audioS,
+          );
+        }
         await checkpoint.save(key, segments);
       }
       parts.push({ offsetMs: part.offsetMs, segments });
@@ -94,7 +107,10 @@ export function transcribeStage(deps: {
       try {
         const audio = files.find((f) => f.kind === 'audio')!;
         const timeout = AbortSignal.any([signal, AbortSignal.timeout(DIARIZE_TIMEOUT_MS)]);
-        segments = assignSpeakers(merged, await diarizer(audio.storageKey, timeout));
+        segments = assignSpeakers(
+          merged,
+          await traced(meetingId, 'diarize', {}, () => diarizer(audio.storageKey, timeout)),
+        );
       } catch (error) {
         signal.throwIfAborted();
         // The transcript is worth keeping without names; the job records why there are none.

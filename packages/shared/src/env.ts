@@ -57,6 +57,11 @@ const envSchema = z
       .default('')
       .transform((ids) => ids.split(',').flatMap((id) => id.trim() || [])),
     API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+    // The worker's Prometheus metrics. Prometheus in Docker needs WORKER_METRICS_HOST=0.0.0.0.
+    WORKER_METRICS_HOST: z.string().default('127.0.0.1'),
+    WORKER_METRICS_PORT: z.coerce.number().int().min(1).max(65535).default(9464),
+    // Where the worker sends traces (OTLP over HTTP). Unset: no traces are exported.
+    OTEL_EXPORTER_OTLP_ENDPOINT: z.url({ protocol: /^https?$/ }).optional(),
   })
   .refine((env) => env.TRANSCRIPTION_PROVIDER !== 'groq' || env.GROQ_API_KEY, {
     path: ['GROQ_API_KEY'],

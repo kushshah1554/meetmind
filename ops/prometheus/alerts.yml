@@ -1,0 +1,12 @@
+groups:
+  - name: meetmind
+    rules:
+      - alert: JobFailureRateHigh
+        # Attempts that failed over attempts that ran, in 15 minutes. A rate limit wait is not one.
+        expr: |
+          sum(increase(meetmind_job_failures_total[15m]))
+            / sum(increase(meetmind_job_seconds_count{outcome!="rate_limited"}[15m])) > 0.1
+        labels: { severity: page }
+        annotations:
+          summary: 'More than 10% of processing jobs failed in the last 15 minutes'
+          description: 'Open /admin/queues for the failed jobs and the Grafana dashboard for the stage.'

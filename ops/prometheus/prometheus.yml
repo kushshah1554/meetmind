@@ -1,0 +1,7 @@
+global:
+  scrape_interval: 15s
+rule_files: [/etc/prometheus/alerts.yml]
+scrape_configs:
+  # The worker runs on the host with `pnpm dev`; see WORKER_METRICS_PORT.
+  - job_name: meetmind-worker
+    static_configs: [{ targets: ['host.docker.internal:9464'] }]

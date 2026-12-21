@@ -63,6 +63,35 @@ services:
       interval: 5s
       retries: 10
 
+  # Optional: `docker compose --profile observability up -d`. See docs/observability.md.
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v3.9.1
+    # The worker runs on the host, so the container must be able to reach it.
+    extra_hosts: ['host.docker.internal:host-gateway']
+    ports: ['127.0.0.1:${PROMETHEUS_PORT:-9090}:9090']
+    volumes: ['./ops/prometheus:/etc/prometheus:ro']
+
+  jaeger:
+    profiles: [observability]
+    image: jaegertracing/jaeger:2.14.0
+    ports:
+      - '127.0.0.1:${JAEGER_UI_PORT:-16686}:16686'
+      - '127.0.0.1:${OTLP_HTTP_PORT:-4318}:4318'
+
+  grafana:
+    profiles: [observability]
+    image: grafana/grafana:12.3.1
+    environment:
+      # Only reachable from this machine, so the dashboard opens without a login.
+      GF_AUTH_ANONYMOUS_ENABLED: 'true'
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: 'true'
+    ports: ['127.0.0.1:${GRAFANA_PORT:-3001}:3000']
+    volumes:
+      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./ops/grafana/dashboards:/var/lib/grafana/dashboards:ro
+
 volumes:
   postgres-data:
   redis-data:
