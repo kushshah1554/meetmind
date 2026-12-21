@@ -1,5 +1,7 @@
 # MeetMind
 
+[![CI](https://github.com/kushshah1554/meetmind/actions/workflows/ci.yml/badge.svg)](https://github.com/kushshah1554/meetmind/actions/workflows/ci.yml)
+
 Turns meeting recordings into searchable transcripts, summaries, decisions and action items, with every claim linked back to the moment in the audio. Open source, self-hostable, free to run.
 
 ![Architecture](docs/architecture.svg)
