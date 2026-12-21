@@ -1,0 +1,367 @@
+// Scores the analysis on AMI meetings: the real analyze stage runs on the human transcripts, and
+// its action items and summaries are compared with what the AMI annotators wrote.
+// pnpm --filter @meetmind/worker eval -- --out result.json [--only ES2004a,IS1009a] [--fresh]
+import {
+  actionItems,
+  createDb,
+  desc,
+  eq,
+  meetings,
+  processingJobs,
+  speakers,
+  sql,
+  summaries,
+  transcriptSegments,
+  workspaces,
+} from '@meetmind/db';
+import { createLlm, groqAdapter, llmFromEnv, ollamaEmbedder } from '@meetmind/llm';
+import { loadEnv } from '@meetmind/shared/env';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { parseArgs } from 'node:util';
+import { z } from 'zod';
+import { PARTS, type Part } from '@meetmind/shared/queue';
+import { analyzeStage } from './analyze.js';
+
+const EVALS = new URL('../../../evals/', import.meta.url);
+// A different model family from the ones judged, or a model grades its own kind too kindly.
+const JUDGE_MODEL = process.env.EVAL_JUDGE_MODEL ?? 'qwen/qwen3.8-27b';
+const { values: args } = parseArgs({
+  args: process.argv.slice(2).filter((a) => a !== '--'),
+  options: {
+    out: { type: 'string' },
+    only: { type: 'string' },
+    fresh: { type: 'boolean', default: false },
+  },
+});
+if (!args.out) throw new Error('Say where to write the result: --out result.json');
+
+const env = loadEnv();
+if (!env.GROQ_API_KEY) throw new Error('The judge runs on Groq: set GROQ_API_KEY');
+const judged = [env.LLM.extract.model, env.LLM.summary.model];
+if (judged.includes(JUDGE_MODEL))
+  console.warn(`warning: the judge ${JUDGE_MODEL} also wrote what it judges`);
+const manifest = JSON.parse(readFileSync(new URL('ami.json', EVALS), 'utf8')) as {
+  meetings: { id: string; split: 'dev' | 'heldout' }[];
+};
+const only = args.only?.split(',');
+const chosen = manifest.meetings.filter((m) => !only || only.includes(m.id));
+
+// ---- what the system under test says about each meeting ----------------------------------
+
+type Utterance = { startMs: number; endMs: number; speaker: string; text: string };
+type Labels = { abstract: string[]; actions: string[]; decisions: string[] };
+type Output = {
+  actions: string[];
+  unverified: number;
+  summary: { tldr: string; topics: string[]; overview: string };
+  seconds: number;
+  /** Parts that failed on the first try (rate limits, bad JSON) and were run again. */
+  retried: number;
+};
+const read = <T>(id: string, file: string) =>
+  JSON.parse(readFileSync(new URL(`data/ami/${id}/${file}`, EVALS), 'utf8')) as T;
+
+// A change to a prompt or to the model means new outputs, so the old ones are not reused.
+const promptsDir = new URL('../prompts/', import.meta.url);
+const fingerprint = createHash('sha1')
+  .update(
+    readdirSync(promptsDir)
+      .sort()
+      .map((f) => readFileSync(new URL(f, promptsDir)))
+      .join(),
+  )
+  .update(JSON.stringify(env.LLM))
+  .digest('hex')
+  .slice(0, 8);
+const cacheDir = new URL('data/out/', EVALS);
+mkdirSync(cacheDir, { recursive: true });
+
+const RETRIES = 10;
+async function generate(id: string): Promise<Output> {
+  let retried = 0;
+  const cache = new URL(`${id}-${fingerprint}.json`, cacheDir);
+  if (!args.fresh && existsSync(cache)) return JSON.parse(readFileSync(cache, 'utf8')) as Output;
+
+  const lines = read<Utterance[]>(id, 'transcript.json');
+  const [meeting] = await db
+    .insert(meetings)
+    .values({ workspaceId, title: id, status: 'analyzing' })
+    .returning();
+  const ids = { workspaceId, meetingId: meeting!.id };
+  await db.insert(processingJobs).values({ ...ids, stage: 'analyze', status: 'active' });
+  const people = await db
+    .insert(speakers)
+    .values(
+      [...new Set(lines.map((l) => l.speaker))].map((s) => ({ ...ids, label: `Speaker ${s}` })),
+    )
+    .returning();
+  const speakerOf = new Map(people.map((p) => [p.label.slice(-1), p.id]));
+  for (let i = 0; i < lines.length; i += 500) {
+    await db.insert(transcriptSegments).values(
+      lines.slice(i, i + 500).map((l) => ({
+        ...ids,
+        speakerId: speakerOf.get(l.speaker),
+        startMs: l.startMs,
+        endMs: l.endMs,
+        text: l.text,
+      })),
+    );
+  }
+
+  const started = Date.now();
+  const llm = llmFromEnv(env, db);
+  const embed = ollamaEmbedder(env.OLLAMA_URL);
+  const run = (data: { workspaceId: string; meetingId: string; part?: Part }) =>
+    analyzeStage({ db, llm, embed })(data, new AbortController().signal, {
+      done: {},
+      save: async () => {},
+    });
+  await run(ids);
+  // A part that fails is not an error of the stage, and a person would press Retry. So does this:
+  // a meeting scored on a part that never ran would look like a model that found nothing.
+  for (let round = 1; ; round++) {
+    const jobs = await db
+      .select()
+      .from(processingJobs)
+      .where(eq(processingJobs.meetingId, ids.meetingId));
+    const failed = PARTS.filter((p) => jobs.find((j) => j.stage === p)?.status === 'failed');
+    if (!failed.length) break;
+    const why = jobs
+      .filter((j) => failed.includes(j.stage as Part))
+      .map((j) => `${j.stage}: ${j.error}`);
+    if (round > RETRIES)
+      throw new Error(`${id} still has failed parts after ${RETRIES} retries: ${why.join('; ')}`);
+    console.log(`${id}: retrying ${failed.join(', ')} (${why[0]})`);
+    retried += failed.length;
+    await new Promise((done) => setTimeout(done, 65_000)); // provider limits count per minute
+    for (const part of failed) await run({ ...ids, part });
+  }
+  const seconds = Math.round((Date.now() - started) / 1000);
+
+  // The newest version of each, as the page shows.
+  const items = await db.select().from(actionItems).where(eq(actionItems.meetingId, ids.meetingId));
+  const newest = Math.max(...items.map((i) => i.version));
+  const [summary] = await db
+    .select()
+    .from(summaries)
+    .where(eq(summaries.meetingId, ids.meetingId))
+    .orderBy(desc(summaries.version))
+    .limit(1);
+  const content = summary!.content as {
+    tldr: string;
+    topics: { title: string }[];
+    overview: string;
+  };
+  const output: Output = {
+    // Only what a person would see: the grounding check hides the rest.
+    actions: items.filter((i) => i.version === newest && i.verified).map((i) => i.task),
+    unverified: items.filter((i) => i.version === newest && !i.verified).length,
+    retried,
+    summary: {
+      tldr: content.tldr,
+      topics: content.topics.map((t) => t.title),
+      overview: content.overview,
+    },
+    seconds,
+  };
+  writeFileSync(cache, JSON.stringify(output, null, 1));
+  return output;
+}
+
+// ---- the judge -------------------------------------------------------------------------
+
+const judge = createLlm({
+  adapters: {
+    extract: groqAdapter(env.GROQ_API_KEY, JUDGE_MODEL),
+    summary: groqAdapter(env.GROQ_API_KEY, JUDGE_MODEL),
+  },
+  record: async () => null,
+});
+const ask = <T extends z.ZodType>(
+  promptVersion: string,
+  system: string,
+  prompt: string,
+  schema: T,
+) =>
+  judge
+    .generateStructured('summary', { workspaceId: 'eval', promptVersion, system, prompt, schema })
+    .then((r) => r.data);
+
+const numbered = (items: string[]) => items.map((t, i) => `${i + 1}. ${t}`).join('\n');
+
+/** Which extracted items say what a reference action says. Counted on both sides. */
+async function matchActions(extracted: string[], reference: string[]) {
+  if (!extracted.length || !reference.length) return { precise: 0, found: 0 };
+  const answer = await ask(
+    'judge-match.v1',
+    'You compare two lists of action items from the same meeting. An extracted item matches a ' +
+      'reference item if it is the same commitment: the same work, even if worded differently or ' +
+      'with a different level of detail. Being on the same topic is not enough. One item may match ' +
+      'several on the other side. Answer with the pairs that match.',
+    `Extracted:\n${numbered(extracted)}\n\nReference:\n${numbered(reference)}`,
+    z.object({
+      matches: z.array(z.object({ extracted: z.number().int(), reference: z.number().int() })),
+    }),
+  );
+  const valid = answer.matches.filter(
+    (m) =>
+      m.extracted >= 1 &&
+      m.extracted <= extracted.length &&
+      m.reference >= 1 &&
+      m.reference <= reference.length,
+  );
+  return {
+    precise: new Set(valid.map((m) => m.extracted)).size,
+    found: new Set(valid.map((m) => m.reference)).size,
+  };
+}
+
+const score = z.number().int().min(1).max(5);
+const RUBRIC = ['coverage', 'accuracy', 'brevity'] as const;
+async function rate(summary: Output['summary'], reference: string[]) {
+  return ask(
+    'judge-summary.v1',
+    'You grade a meeting summary against a summary written by a person who attended. Score each ' +
+      "from 1 to 5, and be strict: 3 is acceptable, 5 is as good as the person's.\n" +
+      '- coverage: does it contain the important points of the reference? (1: almost none, 5: all)\n' +
+      '- accuracy: does it avoid saying things the reference contradicts, or specifics the reference ' +
+      'does not support? (1: several errors, 5: none)\n' +
+      '- brevity: is it short and free of padding for what it says? (1: rambling, 5: tight)',
+    `Reference:\n${reference.join(' ')}\n\nSummary to grade:\n${summary.tldr}\n${summary.topics.map((t) => `- ${t}`).join('\n')}\n${summary.overview}`,
+    z.object({ coverage: score, accuracy: score, brevity: score }),
+  );
+}
+
+// ---- run ---------------------------------------------------------------------------------
+
+const admin = createDb(env.DATABASE_URL);
+// Its own database, so that the meetings here never mix with real ones.
+await admin.execute(sql`drop database if exists meetmind_eval with (force)`);
+await admin.execute(sql`create database meetmind_eval`);
+await admin.$client.end();
+const url = new URL(env.DATABASE_URL);
+url.pathname = '/meetmind_eval';
+const db = createDb(url.href);
+await migrate(db, {
+  migrationsFolder: new URL('../../../packages/db/migrations', import.meta.url).pathname,
+});
+const [workspace] = await db.insert(workspaces).values({ name: 'Eval' }).returning();
+const workspaceId = workspace!.id;
+
+type Row = {
+  id: string;
+  split: 'dev' | 'heldout';
+  extracted: number;
+  unverified: number;
+  reference: number;
+  precise: number;
+  found: number;
+  summary: Record<(typeof RUBRIC)[number], number>;
+  seconds: number;
+  retried: number;
+};
+const rows: Row[] = [];
+for (const { id, split } of chosen) {
+  const labels = read<Labels>(id, 'labels.json');
+  const output = await generate(id);
+  const actions = await matchActions(output.actions, labels.actions);
+  const rating = await rate(output.summary, labels.abstract);
+  console.log(
+    `${id} (${split}): ${output.actions.length} items, ${labels.actions.length} reference, ` +
+      `${actions.precise} right, ${actions.found} found, summary ${RUBRIC.map((k) => rating[k]).join('/')}, ${output.seconds}s`,
+  );
+  rows.push({
+    id,
+    split,
+    extracted: output.actions.length,
+    unverified: output.unverified,
+    reference: labels.actions.length,
+    ...actions,
+    summary: rating,
+    seconds: output.seconds,
+    retried: output.retried,
+  });
+}
+// The models that really answered, whatever the settings said.
+const { rows: used } = await db.execute<{ model: string; prompt: string }>(
+  sql`select distinct model, split_part(prompt_version, '.', 1) as prompt from llm_calls order by 1, 2`,
+);
+await db.$client.end();
+
+const ratio = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 1000 : null);
+const total = (set: Row[]) => {
+  const sum = (f: (r: Row) => number) => set.reduce((s, r) => s + f(r), 0);
+  return {
+    meetings: set.length,
+    // Over all items, so that a meeting with more items counts for more.
+    precision: ratio(
+      sum((r) => r.precise),
+      sum((r) => r.extracted),
+    ),
+    recall: ratio(
+      sum((r) => r.found),
+      sum((r) => r.reference),
+    ),
+    summary: Object.fromEntries(
+      RUBRIC.map((k) => [
+        k,
+        set.length ? Math.round((sum((r) => r.summary[k]) / set.length) * 100) / 100 : null,
+      ]),
+    ),
+    unverifiedHidden: sum((r) => r.unverified),
+    partsRetried: sum((r) => r.retried),
+  };
+};
+
+// Compared with a person's own scores, if they have written some.
+const manualFile = new URL('manual-scores.json', EVALS);
+const manual = existsSync(manualFile)
+  ? (JSON.parse(readFileSync(manualFile, 'utf8')) as Record<
+      string,
+      Record<(typeof RUBRIC)[number], number>
+    >)
+  : {};
+const both = rows.filter((r) => manual[r.id]);
+const agreement = both.length
+  ? {
+      meetings: both.length,
+      ...Object.fromEntries(
+        RUBRIC.map((k) => [
+          k,
+          {
+            meanAbsDiff:
+              Math.round(
+                (both.reduce((s, r) => s + Math.abs(r.summary[k] - manual[r.id]![k]), 0) /
+                  both.length) *
+                  100,
+              ) / 100,
+            within1: ratio(
+              both.filter((r) => Math.abs(r.summary[k] - manual[r.id]![k]) <= 1).length,
+              both.length,
+            ),
+          },
+        ]),
+      ),
+    }
+  : null;
+
+writeFileSync(
+  args.out,
+  JSON.stringify(
+    {
+      system: {
+        models: used.map((u) => `${u.model} (${u.prompt})`),
+        promptFingerprint: fingerprint,
+      },
+      judge: `groq ${JUDGE_MODEL}`,
+      dev: total(rows.filter((r) => r.split === 'dev')),
+      heldout: total(rows.filter((r) => r.split === 'heldout')),
+      judgeAgreement: agreement,
+      rows,
+    },
+    null,
+    1,
+  ),
+);

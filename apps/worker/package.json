@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
+    "eval": "tsx --env-file-if-exists=../../.env src/evaluate.ts",
     "embed:all": "tsx --env-file-if-exists=../../.env src/embed-all.ts",
     "llm:check": "tsx --env-file-if-exists=../../.env src/llm-check.ts"
   },

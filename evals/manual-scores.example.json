@@ -1,0 +1,4 @@
+{
+  "_how": "Copy to manual-scores.json. Read a summary on its meeting page, then score it 1-5 yourself BEFORE looking at the judge's numbers. 10 meetings.",
+  "IS1009a": { "coverage": 3, "accuracy": 4, "brevity": 4 }
+}

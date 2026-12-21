@@ -38,3 +38,4 @@ test-data/
 .DS_Store
 playwright-report/
 test-results/
+evals/data/

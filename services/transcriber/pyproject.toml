@@ -16,8 +16,11 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "jiwer>=4.0.0",
+    "pyarrow>=26.0.1",
     "pytest>=9.2.0",
     "ruff>=0.17.7",
+    "whisper-normalizer>=1.1.1",
 ]
 diarize = [
     "pyannote-audio>=4",

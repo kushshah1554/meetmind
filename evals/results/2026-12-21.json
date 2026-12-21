@@ -1,0 +1,120 @@
+{
+  "date": "2026-12-21",
+  "transcription": {
+    "audioSeconds": 3000,
+    "meetings": ["ES2004a", "ES2004b", "IS1009a", "IS1009b", "TS3003a"],
+    "models": {
+      "whisper-base": {
+        "wer": 0.1882,
+        "rtf": 0.054,
+        "meetings": [
+          {
+            "meeting": "ES2004a",
+            "wer": 0.2712,
+            "refWords": 1143,
+            "rtf": 0.052
+          },
+          {
+            "meeting": "ES2004b",
+            "wer": 0.1693,
+            "refWords": 1264,
+            "rtf": 0.053
+          },
+          {
+            "meeting": "IS1009a",
+            "wer": 0.2487,
+            "refWords": 1319,
+            "rtf": 0.05
+          },
+          {
+            "meeting": "IS1009b",
+            "wer": 0.1266,
+            "refWords": 1675,
+            "rtf": 0.066
+          },
+          {
+            "meeting": "TS3003a",
+            "wer": 0.1488,
+            "refWords": 1216,
+            "rtf": 0.05
+          }
+        ],
+        "where": "this machine, CPU, int8"
+      },
+      "whisper-small": {
+        "wer": 0.1687,
+        "rtf": 0.146,
+        "meetings": [
+          {
+            "meeting": "ES2004a",
+            "wer": 0.2187,
+            "refWords": 1143,
+            "rtf": 0.137
+          },
+          {
+            "meeting": "ES2004b",
+            "wer": 0.1693,
+            "refWords": 1264,
+            "rtf": 0.134
+          },
+          {
+            "meeting": "IS1009a",
+            "wer": 0.2259,
+            "refWords": 1319,
+            "rtf": 0.131
+          },
+          {
+            "meeting": "IS1009b",
+            "wer": 0.1045,
+            "refWords": 1675,
+            "rtf": 0.177
+          },
+          {
+            "meeting": "TS3003a",
+            "wer": 0.1472,
+            "refWords": 1216,
+            "rtf": 0.153
+          }
+        ],
+        "where": "this machine, CPU, int8"
+      },
+      "groq-large-v3-turbo": {
+        "wer": 0.1584,
+        "rtf": 0.004,
+        "meetings": [
+          {
+            "meeting": "ES2004a",
+            "wer": 0.203,
+            "refWords": 1143,
+            "rtf": 0.004
+          },
+          {
+            "meeting": "ES2004b",
+            "wer": 0.1543,
+            "refWords": 1264,
+            "rtf": 0.004
+          },
+          {
+            "meeting": "IS1009a",
+            "wer": 0.2191,
+            "refWords": 1319,
+            "rtf": 0.004
+          },
+          {
+            "meeting": "IS1009b",
+            "wer": 0.1027,
+            "refWords": 1675,
+            "rtf": 0.004
+          },
+          {
+            "meeting": "TS3003a",
+            "wer": 0.1316,
+            "refWords": 1216,
+            "rtf": 0.004
+          }
+        ],
+        "where": "api (Groq servers)"
+      }
+    }
+  }
+}

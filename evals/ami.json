@@ -1,0 +1,51 @@
+{
+  "source": "AMI Meeting Corpus, CC BY 4.0, https://groups.inf.ed.ac.uk/ami/corpus/ . Audio: huggingface.co/datasets/edinburghcstr/ami (ihm, test split)",
+  "note": "heldout meetings are for the final numbers only: never tune prompts on them (Day 37). wer is the number of the audio shard.",
+  "meetings": [
+    {
+      "id": "ES2004a",
+      "split": "dev",
+      "wer": 1
+    },
+    {
+      "id": "ES2004b",
+      "split": "dev",
+      "wer": 1
+    },
+    {
+      "id": "ES2004c",
+      "split": "dev"
+    },
+    {
+      "id": "ES2004d",
+      "split": "dev"
+    },
+    {
+      "id": "ES2014a",
+      "split": "dev"
+    },
+    {
+      "id": "ES2014b",
+      "split": "heldout"
+    },
+    {
+      "id": "IS1009a",
+      "split": "dev",
+      "wer": 2
+    },
+    {
+      "id": "IS1009b",
+      "split": "heldout",
+      "wer": 2
+    },
+    {
+      "id": "TS3003a",
+      "split": "dev",
+      "wer": 3
+    },
+    {
+      "id": "TS3003b",
+      "split": "heldout"
+    }
+  ]
+}

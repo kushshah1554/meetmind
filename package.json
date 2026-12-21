@@ -13,6 +13,7 @@
     "test": "turbo run test",
     "coverage": "turbo run coverage",
     "e2e": "pnpm --filter @meetmind/e2e e2e",
+    "eval": "node --env-file-if-exists=.env evals/run.mjs",
     "format": "prettier --write .",
     "prepare": "husky",
     "llm:check": "pnpm --filter @meetmind/worker llm:check",
