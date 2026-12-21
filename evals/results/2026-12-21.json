@@ -116,5 +116,235 @@
         "where": "api (Groq servers)"
       }
     }
+  },
+  "analysis": {
+    "system": {
+      "models": [],
+      "promptFingerprint": "7278e874"
+    },
+    "judge": "groq openai/gpt-oss-120b",
+    "dev": {
+      "meetings": 7,
+      "precision": 0,
+      "recall": 0,
+      "summary": {
+        "coverage": 2.14,
+        "accuracy": 1.43,
+        "brevity": 2.14
+      },
+      "unverifiedHidden": 0,
+      "partsRetried": 0,
+      "partsFailed": 0,
+      "summariesEchoingPrompt": 2,
+      "supported": 0.405
+    },
+    "heldout": {
+      "meetings": 3,
+      "precision": 0.188,
+      "recall": 0.75,
+      "summary": {
+        "coverage": 2,
+        "accuracy": 1.33,
+        "brevity": 2
+      },
+      "unverifiedHidden": 2,
+      "partsRetried": 0,
+      "partsFailed": 0,
+      "summariesEchoingPrompt": 0,
+      "supported": 0.313
+    },
+    "judgeAgreement": null,
+    "rows": [
+      {
+        "id": "ES2004a",
+        "split": "dev",
+        "extracted": 5,
+        "unverified": 0,
+        "reference": 1,
+        "precise": 0,
+        "found": 0,
+        "summary": {
+          "coverage": 4,
+          "accuracy": 2,
+          "brevity": 2
+        },
+        "seconds": 87,
+        "retried": 0,
+        "failed": 0,
+        "echoed": 1,
+        "backed": 2
+      },
+      {
+        "id": "ES2004b",
+        "split": "dev",
+        "extracted": 8,
+        "unverified": 0,
+        "reference": 1,
+        "precise": 0,
+        "found": 0,
+        "summary": {
+          "coverage": 3,
+          "accuracy": 2,
+          "brevity": 2
+        },
+        "seconds": 181,
+        "retried": 0,
+        "failed": 0,
+        "echoed": 0,
+        "backed": 1
+      },
+      {
+        "id": "ES2004c",
+        "split": "dev",
+        "extracted": 6,
+        "unverified": 0,
+        "reference": 0,
+        "precise": 0,
+        "found": 0,
+        "summary": {
+          "coverage": 1,
+          "accuracy": 1,
+          "brevity": 1
+        },
+        "seconds": 139,
+        "retried": 0,
+        "failed": 0,
+        "echoed": 0,
+        "backed": 1
+      },
+      {
+        "id": "ES2004d",
+        "split": "dev",
+        "extracted": 15,
+        "unverified": 0,
+        "reference": 2,
+        "precise": 0,
+        "found": 0,
+        "summary": {
+          "coverage": 1,
+          "accuracy": 1,
+          "brevity": 2
+        },
+        "seconds": 168,
+        "retried": 0,
+        "failed": 0,
+        "echoed": 0,
+        "backed": 10
+      },
+      {
+        "id": "ES2014a",
+        "split": "dev",
+        "extracted": 3,
+        "unverified": 0,
+        "reference": 3,
+        "precise": 0,
+        "found": 0,
+        "summary": {
+          "coverage": 2,
+          "accuracy": 2,
+          "brevity": 3
+        },
+        "seconds": 64,
+        "retried": 0,
+        "failed": 0,
+        "echoed": 0,
+        "backed": 1
+      },
+      {
+        "id": "ES2014b",
+        "split": "heldout",
+        "extracted": 8,
+        "unverified": 0,
+        "reference": 1,
+        "precise": 3,
+        "found": 1,
+        "summary": {
+          "coverage": 2,
+          "accuracy": 1,
+          "brevity": 2
+        },
+        "seconds": 135,
+        "retried": 0,
+        "failed": 0,
+        "echoed": 0,
+        "backed": 5
+      },
+      {
+        "id": "IS1009a",
+        "split": "dev",
+        "extracted": 2,
+        "unverified": 0,
+        "reference": 3,
+        "precise": 0,
+        "found": 0,
+        "summary": {
+          "coverage": 2,
+          "accuracy": 1,
+          "brevity": 2
+        },
+        "seconds": 48,
+        "retried": 0,
+        "failed": 0,
+        "echoed": 1,
+        "backed": 1
+      },
+      {
+        "id": "IS1009b",
+        "split": "heldout",
+        "extracted": 10,
+        "unverified": 2,
+        "reference": 1,
+        "precise": 0,
+        "found": 0,
+        "summary": {
+          "coverage": 2,
+          "accuracy": 2,
+          "brevity": 2
+        },
+        "seconds": 138,
+        "retried": 0,
+        "failed": 0,
+        "echoed": 0,
+        "backed": 0
+      },
+      {
+        "id": "TS3003a",
+        "split": "dev",
+        "extracted": 3,
+        "unverified": 0,
+        "reference": 1,
+        "precise": 0,
+        "found": 0,
+        "summary": {
+          "coverage": 2,
+          "accuracy": 1,
+          "brevity": 3
+        },
+        "seconds": 62,
+        "retried": 0,
+        "failed": 0,
+        "echoed": 0,
+        "backed": 1
+      },
+      {
+        "id": "TS3003b",
+        "split": "heldout",
+        "extracted": 14,
+        "unverified": 0,
+        "reference": 2,
+        "precise": 3,
+        "found": 2,
+        "summary": {
+          "coverage": 2,
+          "accuracy": 1,
+          "brevity": 2
+        },
+        "seconds": 122,
+        "retried": 0,
+        "failed": 0,
+        "echoed": 0,
+        "backed": 5
+      }
+    ]
   }
 }

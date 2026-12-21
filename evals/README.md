@@ -49,8 +49,9 @@ meeting: the _actions_ list and the _abstract_.
   those are what a person sees.
 - **Summaries:** the judge grades each summary from 1 to 5 for _coverage_, _accuracy_ and
   _brevity_ against the human abstract.
-- **Judge:** `qwen/qwen3.8-27b` on Groq (`EVAL_JUDGE_MODEL` changes it), chosen to be a different
-  family from the `gpt-oss` models being judged.
+- **Judge:** `openai/gpt-oss-120b` on Groq (`EVAL_JUDGE_MODEL` changes it), chosen to be a different
+  family from the local Qwen model being judged. Groq allows 100 calls a day per model, so a full
+  run (3 calls per meeting) uses about a third of a day's calls.
 - **Retries:** a part that fails (a rate limit, invalid JSON) is run again, like the Retry
   button. A meeting whose parts still fail after 10 retries stops the run. A part that never ran
   would otherwise be scored as a model that found nothing.
@@ -67,21 +68,13 @@ meeting: the _actions_ list and the _abstract_.
   from you. Until then it says "not measured yet".
 - Ten meetings is a small sample. A difference of a few points is noise.
 
-## Running the analysis eval: what stopped it
+## Running the analysis eval
 
-The harness is written, type-checked and linted, but **no action item or summary number exists
-yet**. It has been run only far enough to see why:
-
-- **Groq free tier:** every chat model on the account allows 8,000 tokens a minute. One chunk of
-  a meeting is about 5,300 requested tokens, so it manages about one call a minute, and
-  `gpt-oss-20b` also answers 400 ("failed to validate JSON") now and then. ES2004a still had
-  failed parts after 10 retries. This is also a limit for the deployed app (Day 41/42).
-- **Local `qwen3:4b` on this CPU:** each call took 160 to 300 seconds, so ten meetings would take
-  hours.
-
-To get the numbers, use a provider with enough throughput (a paid Groq tier, Gemini, or Ollama
-with a GPU), then `pnpm eval -- --only analysis`. Finished meetings are cached in
-`evals/data/out/`, so an interrupted run carries on where it stopped. The judge calls were tried
-on toy input only.
+Use the GPU Ollama setup (`docker-compose.gpu.yml`): ten meetings take about 25 minutes. Run
+`LLM_PROVIDER=ollama pnpm eval --only analysis` (set `LLM_PROVIDER` in front, or `.env` decides).
+Finished meetings are cached in `evals/data/out/` under a fingerprint of the prompts and analysis
+code, so an interrupted run carries on and a changed prompt regenerates. The Groq judge is limited
+to 100 calls a day, so a full run is about a third of a day's calls. Prompt experiments are
+recorded in `CHANGELOG.md`.
 
 Transcription results are real: see the latest file in `results/`.

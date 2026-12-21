@@ -31,7 +31,7 @@ import {
 import { clock, parseClock, timeIn } from './times.js';
 
 const MAP = 'summary-map.v1';
-const REDUCE = 'summary-reduce.v1';
+const REDUCE = 'summary-reduce.v2';
 // Prompts are files, so a change shows up in review and gets a new version number.
 const load = (name: string) =>
   readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8');
@@ -46,9 +46,11 @@ const SLACK_MS = 60_000;
 const mapSchema = (from: number, to: number) => {
   const time = timeIn(from - SLACK_MS, to + SLACK_MS);
   return z.object({
-    keyPoints: z.array(z.object({ time, point: z.string() })),
-    topics: z.array(z.object({ time, topic: z.string() })),
-    quotes: z.array(z.object({ time, speaker: z.string().nullable(), quote: z.string() })),
+    // The limits are in the schema as well as in the prompt: told only in words, a small model
+    // copied the transcript line by line as "key points" until its answer was cut off.
+    keyPoints: z.array(z.object({ time, point: z.string() })).max(6),
+    topics: z.array(z.object({ time, topic: z.string() })).max(4),
+    quotes: z.array(z.object({ time, speaker: z.string().nullable(), quote: z.string() })).max(3),
   });
 };
 type Notes = z.infer<ReturnType<typeof mapSchema>>;

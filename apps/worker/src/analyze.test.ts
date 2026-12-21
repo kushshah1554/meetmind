@@ -172,7 +172,7 @@ test('notes on every chunk, one summary from them, with names and versions', asy
 
   const [saved] = await db.select().from(summaries).where(eq(summaries.meetingId, ids.meetingId));
   expect(saved).toMatchObject({
-    promptVersion: 'summary-map.v1+summary-reduce.v1',
+    promptVersion: 'summary-map.v1+summary-reduce.v2',
     content: { tldr: 'They talked budget.', topics: [{ title: 'Budget', timeMs: 0 }] },
   });
   const [job] = await db

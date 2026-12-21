@@ -25,14 +25,17 @@ import { PARTS, type Part } from '@meetmind/shared/queue';
 import { analyzeStage } from './analyze.js';
 
 const EVALS = new URL('../../../evals/', import.meta.url);
-// A different model family from the ones judged, or a model grades its own kind too kindly.
-const JUDGE_MODEL = process.env.EVAL_JUDGE_MODEL ?? 'qwen/qwen3.8-27b';
+// A different model family from the one judged, or a model grades its own kind too kindly: the
+// default system is local Qwen, so the judge is not.
+const JUDGE_MODEL = process.env.EVAL_JUDGE_MODEL ?? 'openai/gpt-oss-120b';
 const { values: args } = parseArgs({
   args: process.argv.slice(2).filter((a) => a !== '--'),
   options: {
     out: { type: 'string' },
     only: { type: 'string' },
     fresh: { type: 'boolean', default: false },
+    // Saves judge calls (a day's worth is limited) when only the summaries changed.
+    'summary-only': { type: 'boolean', default: false },
   },
 });
 if (!args.out) throw new Error('Say where to write the result: --out result.json');
@@ -54,11 +57,15 @@ type Utterance = { startMs: number; endMs: number; speaker: string; text: string
 type Labels = { abstract: string[]; actions: string[]; decisions: string[] };
 type Output = {
   actions: string[];
+  /** The words each item was verified with, in the same order. */
+  quotes?: string[];
   unverified: number;
-  summary: { tldr: string; topics: string[]; overview: string };
+  summary?: { tldr: string; topics: string[]; overview: string };
   seconds: number;
   /** Parts that failed on the first try (rate limits, bad JSON) and were run again. */
   retried: number;
+  /** Parts that still failed after the retries: nothing was shown for them. */
+  failedParts?: string[];
 };
 const read = <T>(id: string, file: string) =>
   JSON.parse(readFileSync(new URL(`data/ami/${id}/${file}`, EVALS), 'utf8')) as T;
@@ -66,6 +73,12 @@ const read = <T>(id: string, file: string) =>
 // A change to a prompt or to the model means new outputs, so the old ones are not reused.
 const promptsDir = new URL('../prompts/', import.meta.url);
 const fingerprint = createHash('sha1')
+  // The analysis code too: a schema or a limit changes the output as much as a prompt does.
+  .update(
+    ['analyze.ts', 'actions.ts', 'decisions.ts']
+      .map((f) => readFileSync(new URL(f, import.meta.url)))
+      .join(),
+  )
   .update(
     readdirSync(promptsDir)
       .sort()
@@ -75,13 +88,16 @@ const fingerprint = createHash('sha1')
   .update(JSON.stringify(env.LLM))
   .digest('hex')
   .slice(0, 8);
+// Judges the outputs of an earlier run again, with the judge of this one.
+const cacheKey = process.env.EVAL_FINGERPRINT ?? fingerprint;
 const cacheDir = new URL('data/out/', EVALS);
 mkdirSync(cacheDir, { recursive: true });
 
-const RETRIES = 10;
+const RETRIES = 3;
 async function generate(id: string): Promise<Output> {
   let retried = 0;
-  const cache = new URL(`${id}-${fingerprint}.json`, cacheDir);
+  let failedParts: Part[] = [];
+  const cache = new URL(`${id}-${cacheKey}.json`, cacheDir);
   if (!args.fresh && existsSync(cache)) return JSON.parse(readFileSync(cache, 'utf8')) as Output;
 
   const lines = read<Utterance[]>(id, 'transcript.json');
@@ -131,11 +147,16 @@ async function generate(id: string): Promise<Output> {
     const why = jobs
       .filter((j) => failed.includes(j.stage as Part))
       .map((j) => `${j.stage}: ${j.error}`);
-    if (round > RETRIES)
-      throw new Error(`${id} still has failed parts after ${RETRIES} retries: ${why.join('; ')}`);
+    if (round > RETRIES) {
+      // Counted against the model, as a person would see nothing for these parts.
+      failedParts = failed;
+      console.log(`${id}: ${failed.join(', ')} failed ${RETRIES} retries (${why[0]})`);
+      break;
+    }
     console.log(`${id}: retrying ${failed.join(', ')} (${why[0]})`);
     retried += failed.length;
-    await new Promise((done) => setTimeout(done, 65_000)); // provider limits count per minute
+    // Only a rate limit gets better with waiting: provider limits count per minute.
+    if (why.some((w) => w.includes('429'))) await new Promise((done) => setTimeout(done, 65_000));
     for (const part of failed) await run({ ...ids, part });
   }
   const seconds = Math.round((Date.now() - started) / 1000);
@@ -149,17 +170,17 @@ async function generate(id: string): Promise<Output> {
     .where(eq(summaries.meetingId, ids.meetingId))
     .orderBy(desc(summaries.version))
     .limit(1);
-  const content = summary!.content as {
-    tldr: string;
-    topics: { title: string }[];
-    overview: string;
-  };
+  const content = summary?.content as
+    { tldr: string; topics: { title: string }[]; overview: string } | undefined;
+  const shown = items.filter((i) => i.version === newest && i.verified);
   const output: Output = {
     // Only what a person would see: the grounding check hides the rest.
-    actions: items.filter((i) => i.version === newest && i.verified).map((i) => i.task),
+    actions: shown.map((i) => i.task),
+    quotes: shown.map((i) => i.evidenceQuote ?? ''),
     unverified: items.filter((i) => i.version === newest && !i.verified).length,
     retried,
-    summary: {
+    failedParts,
+    summary: content && {
       tldr: content.tldr,
       topics: content.topics.map((t) => t.title),
       overview: content.overview,
@@ -218,9 +239,52 @@ async function matchActions(extracted: string[], reference: string[]) {
   };
 }
 
+/** How many items have a quote that really shows the commitment, not just any line of the meeting. */
+async function supported(tasks: string[], quotes: string[]) {
+  if (!tasks.length) return 0;
+  const answer = await ask(
+    'judge-support.v2',
+    'Each numbered item is an action item with the words from the meeting it was taken from. ' +
+      'An item is supported if those words show someone committing to do that task, or being ' +
+      'asked to and accepting. Not supported: greetings, acknowledgements ("mm-hmm", "okay"), ' +
+      'words about something else, or a task that is only loosely related to the words. ' +
+      'Give a verdict for every item.',
+    tasks.map((t, i) => `${i + 1}. Task: ${t}\n   Words: "${quotes[i]}"`).join('\n'),
+    // A list of numbers was sometimes answered with the wrong type; one verdict per item is clearer.
+    z.object({ verdicts: z.array(z.object({ item: z.number().int(), supported: z.boolean() })) }),
+  );
+  return new Set(
+    answer.verdicts
+      .filter((v) => v.supported && v.item >= 1 && v.item <= tasks.length)
+      .map((v) => v.item),
+  ).size;
+}
+
+/** The summary's opening repeats four words in a row of the prompt's own instruction for it. */
+const instruction = readFileSync(
+  new URL(
+    readdirSync(promptsDir).find((f) => f.startsWith('summary-reduce.'))!,
+    promptsDir,
+  ),
+  'utf8',
+)
+  .split('\n')
+  .find((line) => line.startsWith('- tldr'))!;
+const wordsOf = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .split(' ');
+const runs = (text: string) => {
+  const w = wordsOf(text);
+  return new Set(w.slice(3).map((_, i) => w.slice(i, i + 4).join(' ')));
+};
+const echoes = (tldr: string) => [...runs(tldr)].some((run) => runs(instruction).has(run));
+
 const score = z.number().int().min(1).max(5);
 const RUBRIC = ['coverage', 'accuracy', 'brevity'] as const;
-async function rate(summary: Output['summary'], reference: string[]) {
+async function rate(summary: NonNullable<Output['summary']>, reference: string[]) {
   return ask(
     'judge-summary.v1',
     'You grade a meeting summary against a summary written by a person who attended. Score each ' +
@@ -261,17 +325,32 @@ type Row = {
   summary: Record<(typeof RUBRIC)[number], number>;
   seconds: number;
   retried: number;
+  failed: number;
+  /** 1 if the summary repeats the prompt's instruction. */
+  echoed: number;
+  /** Items whose quote shows the commitment. */
+  backed: number;
 };
 const rows: Row[] = [];
 for (const { id, split } of chosen) {
   const labels = read<Labels>(id, 'labels.json');
   const output = await generate(id);
-  const actions = await matchActions(output.actions, labels.actions);
-  const rating = await rate(output.summary, labels.abstract);
+  const actions = args['summary-only']
+    ? { precise: 0, found: 0 }
+    : await matchActions(output.actions, labels.actions);
+  const backed =
+    output.quotes && !args['summary-only'] ? await supported(output.actions, output.quotes) : 0;
+  // No summary was ever shown, so it has none of what a summary is for.
+  const rating = output.summary
+    ? await rate(output.summary, labels.abstract)
+    : { coverage: 1, accuracy: 1, brevity: 1 };
   console.log(
     `${id} (${split}): ${output.actions.length} items, ${labels.actions.length} reference, ` +
-      `${actions.precise} right, ${actions.found} found, summary ${RUBRIC.map((k) => rating[k]).join('/')}, ${output.seconds}s`,
+      `${actions.precise} right, ${actions.found} found, ${backed} backed by their quote, summary ${RUBRIC.map((k) => rating[k]).join('/')}${output.failedParts?.length ? ` (failed: ${output.failedParts.join(', ')})` : ''}, ${output.seconds}s`,
   );
+  // shortcut: a fixed pause keeps the judge under Groq's tokens-per-minute limit; read the
+  // limit's headers if it ever needs to be faster.
+  await new Promise((done) => setTimeout(done, 20_000));
   rows.push({
     id,
     split,
@@ -282,6 +361,9 @@ for (const { id, split } of chosen) {
     summary: rating,
     seconds: output.seconds,
     retried: output.retried,
+    failed: output.failedParts?.length ?? 0,
+    echoed: output.summary && echoes(output.summary.tldr) ? 1 : 0,
+    backed,
   });
 }
 // The models that really answered, whatever the settings said.
@@ -312,6 +394,12 @@ const total = (set: Row[]) => {
     ),
     unverifiedHidden: sum((r) => r.unverified),
     partsRetried: sum((r) => r.retried),
+    partsFailed: sum((r) => r.failed),
+    summariesEchoingPrompt: sum((r) => r.echoed),
+    supported: ratio(
+      sum((r) => r.backed),
+      sum((r) => r.extracted),
+    ),
   };
 };
 

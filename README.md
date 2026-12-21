@@ -90,6 +90,8 @@ To use Groq's hosted Whisper instead, set `TRANSCRIPTION_PROVIDER=groq` and `GRO
 
 ### Language model
 
+To run Ollama on an NVIDIA GPU (much faster), install the host's nvidia-container-toolkit and start it with `docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d ollama`.
+
 `LLM_PROVIDER` chooses `ollama` (local, the default), `groq` or `gemini`. `LLM_EXTRACT` and `LLM_SUMMARY` override it for one task, as `provider` or `provider:model`. `pnpm llm:check` sends a test prompt through the configured one and shows what was logged in `llm_calls`.
 
 With Groq or Gemini, transcripts leave your machine. Google may use free-tier Gemini prompts to improve its products, so use it only with demo meetings, never real confidential recordings.
