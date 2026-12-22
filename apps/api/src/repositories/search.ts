@@ -221,7 +221,7 @@ export function searchRepository(
     async people(workspaceId: string) {
       const { rows } = await db.execute<{ name: string }>(
         sql`select distinct unnest(${retrievalChunks.speakers}) as name from ${retrievalChunks}
-          where ${forWorkspace(workspaceId)(retrievalChunks)}`,
+          where ${forWorkspace(workspaceId)(retrievalChunks)} order by name`,
       );
       return rows.map((row) => row.name);
     },

@@ -1,6 +1,11 @@
 'use client';
 
-import { meetingListSchema, SEARCH_MODES, searchResultsSchema } from '@meetmind/shared';
+import {
+  meetingListSchema,
+  SEARCH_MODES,
+  searchResultsSchema,
+  speakerListSchema,
+} from '@meetmind/shared';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -29,6 +34,10 @@ export default function SearchPage() {
   const meetings = useQuery({
     queryKey: ['meetings'],
     queryFn: () => apiGet('/meetings', meetingListSchema),
+  });
+  const speakers = useQuery({
+    queryKey: ['speakers'],
+    queryFn: () => apiGet('/search/speakers', speakerListSchema),
   });
   const { data, isFetching, isError } = useQuery({
     queryKey: ['search', query, page],
@@ -81,13 +90,14 @@ export default function SearchPage() {
             To
             <Input type="date" name="to" className="w-40" />
           </label>
-          <Input
-            name="speaker"
-            maxLength={100}
-            aria-label="Speaker"
-            placeholder="Speaker"
-            className="w-40"
-          />
+          <select name="speaker" aria-label="Speaker" className={`${SELECT} max-w-40`}>
+            <option value="">All speakers</option>
+            {speakers.data?.items.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
           <select name="meetingId" aria-label="Meeting" className={`${SELECT} max-w-52`}>
             <option value="">All meetings</option>
             {meetings.data?.items.map((m) => (

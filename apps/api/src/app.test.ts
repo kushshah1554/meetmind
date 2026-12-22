@@ -755,6 +755,12 @@ test('search finds phrases and tokens, filtered and only in its own workspace', 
   expect((await search({ q: 'office' }, other.cookie)).json().items).toEqual([]);
   expect((await search({ q: ' ' })).statusCode).toBe(400);
   expect((await app.inject({ url: '/search?q=office' })).statusCode).toBe(401);
+
+  const speakers = async (cookie: string) =>
+    (await app.inject({ url: '/search/speakers', headers: { cookie } })).json().items;
+  expect(await speakers(me.cookie)).toEqual(['Lee', 'Priya']);
+  expect(await speakers(other.cookie)).toEqual([]);
+  expect((await app.inject({ url: '/search/speakers' })).statusCode).toBe(401);
 });
 
 test('hybrid search finds by meaning and by exact token', async () => {

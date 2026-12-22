@@ -1,4 +1,9 @@
-import { askSchema, searchQuerySchema, searchResultsSchema } from '@meetmind/shared';
+import {
+  askSchema,
+  searchQuerySchema,
+  searchResultsSchema,
+  speakerListSchema,
+} from '@meetmind/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Auth } from '../auth.js';
@@ -30,6 +35,19 @@ export const searchRoutes: FastifyPluginAsyncZod<{
       search.search(request.workspaceId, request.query, (err) =>
         request.log.warn({ err }, 'searching by keywords only'),
       ),
+  );
+
+  app.get(
+    '/search/speakers',
+    {
+      preHandler: requireAuth(auth, workspaces),
+      schema: {
+        tags: ['search'],
+        summary: 'The names a search can be narrowed to with `speaker`',
+        response: { 200: speakerListSchema },
+      },
+    },
+    async (request) => ({ items: await search.people(request.workspaceId) }),
   );
 
   app.post(

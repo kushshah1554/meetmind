@@ -208,6 +208,9 @@ export const searchResultsSchema = z.object({
   degraded: z.boolean(),
 });
 
+/** Everyone the search can be narrowed to. */
+export const speakerListSchema = z.object({ items: z.array(z.string()) });
+
 export const askSchema = z.object({ question: z.string().trim().min(1).max(500) });
 
 export const askAllSchema = askSchema.extend({ threadId: z.uuid().optional() });
