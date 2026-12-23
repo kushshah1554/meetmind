@@ -44,6 +44,8 @@ const envSchema = z
       .default('false')
       .transform((value) => value === 'true'),
     SMTP_URL: z.url({ protocol: /^smtps?$/ }),
+    // A real SMTP provider only accepts a sender address it has verified.
+    MAIL_FROM: z.string().default('MeetMind <no-reply@meetmind.local>'),
     WEB_ORIGIN: z.url({ protocol: /^https?$/ }).transform((url) => new URL(url).origin),
     BETTER_AUTH_SECRET: z.string().min(32),
     // GitHub login is off unless both are set.

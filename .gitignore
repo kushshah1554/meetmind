@@ -39,3 +39,4 @@ test-data/
 playwright-report/
 test-results/
 evals/data/
+!.env.production.example

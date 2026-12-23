@@ -1,0 +1,6 @@
+# Certificates are requested and renewed automatically. DNS for API_DOMAIN must point here.
+{$API_DOMAIN} {
+	# The queue dashboard stays off the internet; reach it through an SSH tunnel if needed.
+	respond /admin/* 404
+	reverse_proxy api:4000
+}

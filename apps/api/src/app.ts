@@ -179,7 +179,7 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
     meetings,
     emails: emailRepository(db),
     write: emailWriter(llm),
-    send: mailer(env.SMTP_URL),
+    send: mailer(env.SMTP_URL, env.MAIL_FROM),
   });
 
   await app.register(sharingRoutes, {

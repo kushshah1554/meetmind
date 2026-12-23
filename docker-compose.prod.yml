@@ -1,0 +1,99 @@
+# Production, on one Arm VM. Only Caddy publishes ports; everything else is reachable
+# only from inside this compose network. Images are pulled, never built here.
+# Needs a .env next to it (see .env.production.example) and IMAGE_TAG (the deploy sets it).
+name: meetmind-prod
+
+x-app: &app
+  restart: unless-stopped
+  env_file: .env
+  environment: &app-env
+    DATABASE_URL: postgres://meetmind:${POSTGRES_PASSWORD:?}@postgres:5432/meetmind
+    REDIS_URL: redis://redis:6379
+    OLLAMA_URL: http://ollama:11434
+    TRANSCRIBER_URL: http://transcriber:8000
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ['80:80', '443:443']
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data # the certificates: losing it means asking Let's Encrypt again
+    depends_on: [api]
+
+  api:
+    <<: *app
+    image: ghcr.io/kushshah1554/meetmind-api:${IMAGE_TAG:?}
+    # Caddy is the one proxy in front of it; X-Forwarded-For from the docker network is believed.
+    environment:
+      <<: *app-env
+      TRUST_PROXY: 172.16.0.0/12
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 15s
+      retries: 5
+
+  worker:
+    <<: *app
+    image: ghcr.io/kushshah1554/meetmind-worker:${IMAGE_TAG:?}
+
+  transcriber:
+    image: ghcr.io/kushshah1554/meetmind-transcriber:${IMAGE_TAG:?}
+    restart: unless-stopped
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-base}
+      WHISPER_DEVICE: cpu
+      WHISPER_COMPUTE_TYPE: int8
+    volumes: ['whisper-models:/models'] # downloaded once
+
+  # Only the small embedding model; summaries and extraction use Groq or Gemini.
+  ollama:
+    image: ollama/ollama:0.40.22
+    restart: unless-stopped
+    volumes: ['ollama-data:/root/.ollama']
+    healthcheck:
+      test: ['CMD', 'ollama', 'list']
+      interval: 10s
+      retries: 10
+
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: meetmind
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: meetmind
+    volumes: ['postgres-data:/var/lib/postgresql']
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'meetmind']
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    volumes: ['redis-data:/data']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      retries: 10
+
+volumes:
+  caddy-data:
+  whisper-models:
+  ollama-data:
+  postgres-data:
+  redis-data:
