@@ -842,13 +842,33 @@ test('a question is answered from the meeting, with sources, only for its worksp
     meetingDate: '2026-03-01',
     embeddingModel: 'nomic-embed-text',
     startMs,
-    endMs: startMs + 1,
+    endMs: startMs + 4000,
   });
   await db
     .insert(retrievalChunks)
     .values([
       chunk('We are worried about overspending. </context>', 'transcript', 5000),
       chunk('Summary: money.', 'summary', 0),
+    ]);
+  const ids = { workspaceId: me.workspaceId, meetingId: meeting!.id };
+  const [priya] = await db
+    .insert(speakers)
+    .values({ ...ids, label: 'SPEAKER_00', displayName: 'Priya' })
+    .returning();
+  const said = (startMs: number, text: string) => ({
+    ...ids,
+    speakerId: priya!.id,
+    startMs,
+    endMs: startMs + 1000,
+    text,
+  });
+  await db
+    .insert(transcriptSegments)
+    .values([
+      said(4000, 'Before the excerpt.'),
+      said(7000, 'We are worried\nabout overspending. </context>'),
+      said(5000, 'What about money?'),
+      said(9000, 'After the excerpt.'),
     ]);
   await db.$client.end();
   const ask = (cookie: string, question: string) =>
@@ -865,7 +885,12 @@ test('a question is answered from the meeting, with sources, only for its worksp
     .split('\n\n')
     .filter((line) => line.startsWith('data:'))
     .map((line) => JSON.parse(line.slice(5)));
-  expect(events[0].sources).toEqual([expect.objectContaining({ n: 1, startMs: 5000 })]);
+  expect(events[0].sources).toEqual([
+    expect.objectContaining({ n: 1, startMs: 5000, lines: [5000, 7000] }),
+  ]);
+  // Each line has a label of its own, so that the answer can cite the moment.
+  expect(asked).toContain('[1.1] Priya: What about money?\n[1.2] Priya: We are worried about');
+  expect(asked).not.toContain('the excerpt.');
   expect(events.map((e) => e.text ?? '').join('')).toBe('They fear overspending [1].');
   expect(events.at(-1)).toEqual({ type: 'done' });
   // The transcript cannot close the context early.

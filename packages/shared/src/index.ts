@@ -219,6 +219,8 @@ const sourceSchema = z.object({
   n: z.number(),
   text: z.string(),
   startMs: z.number(),
+  /** When each line starts: [2.5] cites the fifth line of source 2. Absent if it has one moment. */
+  lines: z.array(z.number()).optional(),
   speakers: z.array(z.string()),
   // Set when the question was about many meetings.
   meetingId: z.uuid().optional(),

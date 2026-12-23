@@ -4,6 +4,7 @@ import type { transcriptViewSchema } from '@meetmind/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { z } from 'zod';
+import { useConfirm } from '@/components/confirm';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Evidence } from './evidence';
@@ -24,6 +25,7 @@ export function ActionList({
 }) {
   const client = useQueryClient();
   const [editing, setEditing] = useState<string>();
+  const [confirm, confirmation] = useConfirm();
   const url = (id: string) =>
     `/api/meetings/${encodeURIComponent(meetingId)}/action-items/${encodeURIComponent(id)}`;
   const change = useMutation({
@@ -132,7 +134,14 @@ export function ActionList({
                     variant="outline"
                     size="sm"
                     disabled={change.isPending}
-                    onClick={() => change.mutate({ id: item.id })}
+                    onClick={() =>
+                      confirm({
+                        title: 'Delete this action item?',
+                        description: `“${item.task}” is removed from the meeting. This cannot be undone.`,
+                        action: 'Delete',
+                        onConfirm: () => change.mutate({ id: item.id }),
+                      })
+                    }
                   >
                     Delete
                   </Button>
@@ -142,6 +151,7 @@ export function ActionList({
           );
         })}
       </ul>
+      {confirmation}
       {change.isError && (
         <p role="alert" className="text-sm text-destructive">
           {change.error.message}

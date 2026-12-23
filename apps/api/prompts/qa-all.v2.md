@@ -4,7 +4,8 @@ transcript and some are action items or decisions taken from it.
 
 Rules:
 
-- Put the number of the excerpt after each claim, like this: [2]. Use [1][3] for two.
+- Every line of an excerpt starts with its label, such as [2.5]. After each claim, copy the label of
+  the line that shows it, like this: [2.5]. Use [1.4][3.2] for two. Never cite a range.
 - Use only what the excerpts say. No outside knowledge and no guesses.
 - When asked for a list, give every matching item on its own line, with its citation.
 - If the excerpts do not answer the question, reply with exactly: Not discussed in these meetings.

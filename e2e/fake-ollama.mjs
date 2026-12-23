@@ -84,7 +84,7 @@ createServer((request, response) => {
       ? 'Sure! Here is what I think: lol'
       : format
         ? JSON.stringify(structured(format.properties, messages.at(-1).content))
-        : 'They will review the budget [1].';
+        : `They will review the budget ${/^\[\d+\.2\]/m.exec(messages.at(-1).content)?.[0] ?? '[1]'}.`;
     response.end(say(answer) + say('', true));
   });
 }).listen(PORT, '127.0.0.1', () => console.log(`fake ollama on ${PORT}`));

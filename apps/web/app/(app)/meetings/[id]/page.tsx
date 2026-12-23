@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActionList } from '@/components/action-list';
 import { AskMeeting } from '@/components/ask-meeting';
 import { AudioPlayer } from '@/components/audio-player';
+import { useConfirm } from '@/components/confirm';
 import { EmptyState } from '@/components/empty-state';
 import { clock, Evidence } from '@/components/evidence';
 import { FollowUpEmail } from '@/components/follow-up-email';
@@ -121,10 +122,12 @@ export default function MeetingPage() {
   });
 
   const router = useRouter();
+  const [confirm, confirmation] = useConfirm();
   const remove = useMutation({
     mutationFn: () => apiSend('DELETE', `/meetings/${encodeURIComponent(id)}`),
     onSuccess: () => {
       client.removeQueries({ queryKey });
+      void client.invalidateQueries({ queryKey: ['meetings'] });
       router.push('/meetings');
     },
   });
@@ -166,17 +169,21 @@ export default function MeetingPage() {
           <Button
             variant="outline"
             disabled={remove.isPending}
-            onClick={() => {
-              if (
-                window.confirm('Delete this meeting, its recording and everything built from it?')
-              )
-                remove.mutate();
-            }}
+            onClick={() =>
+              confirm({
+                title: 'Delete this meeting?',
+                description:
+                  'Its recording and everything built from it are deleted too. This cannot be undone.',
+                action: 'Delete',
+                onConfirm: () => remove.mutate(),
+              })
+            }
           >
             Delete meeting
           </Button>
         )}
       </div>
+      {confirmation}
       {remove.isError && <p role="alert">{remove.error.message}</p>}
       {progress && (
         <StageStepper
@@ -215,7 +222,18 @@ export default function MeetingPage() {
                     variant="outline"
                     size="sm"
                     disabled={regenerate.isPending}
-                    onClick={() => regenerate.mutate(part)}
+                    onClick={() => {
+                      if (status === 'failed') return regenerate.mutate(part);
+                      confirm({
+                        title: `Regenerate the ${PART_TITLES[part].toLowerCase()}?`,
+                        description:
+                          part === 'actions'
+                            ? 'The AI writes a new list in place of this one. Your edits, deletions and ticked-off items are lost. This cannot be undone.'
+                            : 'The AI writes a new version in place of this one. You cannot go back to the current one.',
+                        action: 'Regenerate',
+                        onConfirm: () => regenerate.mutate(part),
+                      });
+                    }}
                   >
                     {status === 'failed' ? 'Retry' : 'Regenerate'}
                   </Button>

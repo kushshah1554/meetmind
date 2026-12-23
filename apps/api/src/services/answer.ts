@@ -5,8 +5,8 @@ import { z } from 'zod';
 
 const load = (version: string) =>
   readFileSync(new URL(`../../prompts/${version}.md`, import.meta.url), 'utf8');
-const ONE = 'qa.v1';
-const ALL = 'qa-all.v1';
+const ONE = 'qa.v2';
+const ALL = 'qa-all.v2';
 const REWRITE = 'rewrite.v1';
 const prompts = { [ONE]: load(ONE), [ALL]: load(ALL), [REWRITE]: load(REWRITE) };
 // Leaves a local model room to reason and answer, and keeps a CPU from reading for minutes.
@@ -15,6 +15,8 @@ const MAX_CONTEXT_TOKENS = 3500;
 export type Excerpt = {
   text: string;
   startMs: number;
+  /** What was said and when, for a transcript: each line can be cited. */
+  lines?: { startMs: number; text: string }[];
   speakers: string[];
   /** Set when the question is about many meetings. */
   meetingId?: string;
@@ -37,15 +39,20 @@ export function answerService(llm: Pick<Llm, 'streamText' | 'generateStructured'
     searched?: string,
   ): AsyncGenerator<AskEvent> {
     let tokens = 0;
-    const used = excerpts.filter((e) => (tokens += estimateTokens(e.text)) <= MAX_CONTEXT_TOKENS);
-    const sources = used.map((e, i) => ({ n: i + 1, ...e }));
-    yield { type: 'sources', sources, searched };
-    const context = sources
-      .map((s) => {
-        const meeting = s.title ? `${s.title}, ${s.meetingDate}, ` : '';
-        return `[${s.n}] (${data(meeting)}at ${clock(s.startMs)})\n${data(s.text)}`;
+    const used = excerpts
+      .map((e, i) => {
+        const n = i + 1;
+        const from = `(${e.title ? data(`${e.title}, ${e.meetingDate}, `) : ''}at ${clock(e.startMs)})`;
+        const said = e.lines?.length ? e.lines : [e];
+        const shown = [
+          `Excerpt ${n} ${from}`,
+          ...said.map((line, j) => `[${n}.${j + 1}] ${data(line.text)}`),
+        ].join('\n');
+        return { source: { n, ...e, lines: e.lines?.map((l) => l.startMs) }, shown };
       })
-      .join('\n\n');
+      .filter(({ shown }) => (tokens += estimateTokens(shown)) <= MAX_CONTEXT_TOKENS);
+    yield { type: 'sources', sources: used.map(({ source }) => source), searched };
+    const context = used.map(({ shown }) => shown).join('\n\n');
     const version = meetingId ? ONE : ALL;
     let answered = false;
     for await (const text of llm.streamText('summary', {

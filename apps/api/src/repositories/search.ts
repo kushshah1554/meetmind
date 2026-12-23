@@ -2,11 +2,15 @@ import {
   and,
   desc,
   eq,
+  gte,
   inArray,
+  lt,
   meetings,
   or,
   retrievalChunks,
+  speakers,
   sql,
+  transcriptSegments,
   type createDb,
 } from '@meetmind/db';
 import { EMBED_MODEL, type searchQuerySchema } from '@meetmind/shared';
@@ -148,6 +152,42 @@ export function searchRepository(
     });
   }
 
+  /** What was said in each transcript chunk, line by line, by chunk id. */
+  async function linesOf(workspaceId: string, ids: string[]) {
+    const rows = await db
+      .select({
+        id: retrievalChunks.id,
+        startMs: transcriptSegments.startMs,
+        text: transcriptSegments.text,
+        speaker: sql<string | null>`coalesce(${speakers.displayName}, ${speakers.label})`,
+      })
+      .from(retrievalChunks)
+      .innerJoin(
+        transcriptSegments,
+        and(
+          eq(transcriptSegments.meetingId, retrievalChunks.meetingId),
+          gte(transcriptSegments.startMs, retrievalChunks.startMs),
+          lt(transcriptSegments.startMs, retrievalChunks.endMs),
+        ),
+      )
+      .leftJoin(speakers, eq(speakers.id, transcriptSegments.speakerId))
+      .where(
+        forWorkspace(workspaceId)(
+          retrievalChunks,
+          inArray(retrievalChunks.id, ids),
+          eq(retrievalChunks.kind, 'transcript'),
+        ),
+      )
+      .orderBy(transcriptSegments.startMs, transcriptSegments.id);
+    const lines = new Map<string, { startMs: number; text: string }[]>();
+    for (const { id, startMs, text, speaker } of rows) {
+      // One line each: a line break would leave the rest without a label to cite.
+      const line = (speaker ? `${speaker}: ${text}` : text).replace(/\s+/g, ' ').trim();
+      lines.set(id, [...(lines.get(id) ?? []), { startMs, text: line }]);
+    }
+    return lines;
+  }
+
   /** The first results in the order the reranker puts them; the rest stay where they were. */
   async function reordered(workspaceId: string, q: string, ids: string[], score: Rerank) {
     const rows = await db
@@ -253,6 +293,7 @@ export function searchRepository(
       }
       ids = ids.slice(0, base.limit);
       if (!ids.length) return [];
+      const lines = await linesOf(workspaceId, ids);
       const rows = await db
         .select({
           id: retrievalChunks.id,
@@ -273,7 +314,10 @@ export function searchRepository(
         const row = found.get(id);
         if (!row) return [];
         const { meetingId, title, meetingDate, text, startMs, endMs, speakers, kind } = row;
-        return [{ meetingId, title, meetingDate, text, startMs, endMs, speakers, kind }];
+        const said = lines.get(id);
+        return [
+          { meetingId, title, meetingDate, text, startMs, endMs, speakers, kind, lines: said },
+        ];
       });
     },
 
@@ -298,6 +342,7 @@ export function searchRepository(
       };
       const ids = await hybrid(workspaceId, search, onDegraded, anyWord(question));
       if (!ids.length) return [];
+      const lines = await linesOf(workspaceId, ids);
       const rows = await db
         .select({
           id: retrievalChunks.id,
@@ -311,7 +356,12 @@ export function searchRepository(
       return ids
         .flatMap((id) => found.get(id) ?? [])
         .slice(0, search.limit)
-        .map(({ text, startMs, speakers }) => ({ text, startMs, speakers }));
+        .map(({ id, text, startMs, speakers }) => ({
+          text,
+          startMs,
+          speakers,
+          lines: lines.get(id),
+        }));
     },
 
     /** `onDegraded` is told why a hybrid search had to do without the vector half. */

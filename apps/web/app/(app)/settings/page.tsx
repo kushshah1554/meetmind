@@ -2,6 +2,7 @@
 
 import { inviteSchema, memberListSchema } from '@meetmind/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useConfirm } from '@/components/confirm';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/providers';
@@ -15,6 +16,7 @@ export default function SettingsPage() {
   const owner = me?.workspace.role === 'owner';
   const client = useQueryClient();
   const toast = useToast();
+  const [confirm, confirmation] = useConfirm();
   const members = useQuery({
     queryKey: ['members'],
     queryFn: () => apiGet('/workspace/members', memberListSchema),
@@ -84,7 +86,14 @@ export default function SettingsPage() {
                       variant="outline"
                       size="sm"
                       disabled={fixed || change.isPending}
-                      onClick={() => change.mutate({ userId: m.userId })}
+                      onClick={() =>
+                        confirm({
+                          title: `Remove ${m.name}?`,
+                          description: `${m.email} loses access to every meeting in this workspace.`,
+                          action: 'Remove',
+                          onConfirm: () => change.mutate({ userId: m.userId }),
+                        })
+                      }
                     >
                       Remove
                     </Button>
@@ -101,7 +110,17 @@ export default function SettingsPage() {
                 className={selectClass}
                 value={me.workspace.audioRetentionDays ?? ''}
                 disabled={retention.isPending}
-                onChange={(e) => retention.mutate(e.target.value ? Number(e.target.value) : null)}
+                onChange={(e) => {
+                  const days = e.target.value ? Number(e.target.value) : null;
+                  if (days === null) return retention.mutate(null);
+                  confirm({
+                    title: `Delete recordings ${days} days after upload?`,
+                    description:
+                      'Existing recordings older than that are deleted too, within about an hour. This cannot be undone.',
+                    action: 'Delete recordings',
+                    onConfirm: () => retention.mutate(days),
+                  });
+                }}
               >
                 <option value="">never</option>
                 {[7, 30, 90, 365].map((d) => (
@@ -155,6 +174,7 @@ export default function SettingsPage() {
         </>
       )}
       {failed && <p role="alert">{failed.message}</p>}
+      {confirmation}
     </div>
   );
 }

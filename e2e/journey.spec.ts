@@ -40,3 +40,25 @@ test('a person signs up, uploads a recording, asks about it and writes the follo
     /Action items:\n- Unassigned: Send the report/,
   );
 });
+
+test('an answer plays from the line it cites, not from the start of its source', async ({
+  page,
+}) => {
+  await page.goto('/signup');
+  await page.getByLabel('Name').fill('Lin Tester');
+  await page.getByLabel('Email').fill(`lin-${Date.now()}@example.com`);
+  await page.getByLabel('Password').fill('correct horse battery');
+  await page.getByRole('button', { name: 'Sign up' }).click();
+  await page.getByRole('button', { name: 'Try a sample meeting' }).click();
+  await page.getByRole('tab', { name: 'Ask' }).click();
+  // The sample is indexed in the background, and cannot be asked about before that.
+  await expect(async () => {
+    await page.getByLabel('Question about this meeting').fill('When do we launch?');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+    // The fake model cites [1.2], the second line.
+    await expect(page.getByRole('button', { name: /^Source 1, play from/ })).toBeVisible({
+      timeout: 2_000,
+    });
+  }).toPass({ timeout: 30_000 });
+  await expect(page.getByRole('button', { name: /^Source 1, play from 0:00$/ })).toBeHidden();
+});

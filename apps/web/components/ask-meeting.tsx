@@ -8,9 +8,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
 export type Source = Extract<AskEvent, { type: 'sources' }>['sources'][number];
-const CITATION = /\[(\d+(?:\s*,\s*\d+)*)\]/;
+// [2] is source 2, and [2.5] is its fifth line.
+const CITATION = /\[(\d+(?:\.\d+)?(?:\s*,\s*\d+(?:\.\d+)?)*)\]/;
 
-/** The answer with each [n] that names a source turned into a button that plays it. */
+/**
+ * The answer with each citation of a source turned into a button that plays the cited line, or
+ * the source from its start if there is no such line.
+ */
 export function Answer({
   text,
   sources,
@@ -24,8 +28,10 @@ export function Answer({
   return text.split(new RegExp(CITATION, 'g')).map((part, i) => {
     if (i % 2 === 0) return part;
     return part.split(',').map((n) => {
-      const source = sources[Number(n) - 1];
-      if (!source) return `[${n.trim()}]`;
+      const [number, line] = n.split('.').map(Number);
+      const found = sources[number! - 1];
+      if (!found) return `[${n.trim()}]`;
+      const source = { ...found, startMs: found.lines?.[line! - 1] ?? found.startMs };
       return (
         <button
           key={`${i}-${n}`}
