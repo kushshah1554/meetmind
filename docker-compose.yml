@@ -69,7 +69,7 @@ services:
   # Optional: `docker compose --profile observability up -d`. See docs/observability.md.
   prometheus:
     profiles: [observability]
-    image: prom/prometheus:v3.9.1
+    image: prom/prometheus:v3.17.0
     # The worker runs on the host, so the container must be able to reach it.
     extra_hosts: ['host.docker.internal:host-gateway']
     ports: ['127.0.0.1:${PROMETHEUS_PORT:-9090}:9090']
