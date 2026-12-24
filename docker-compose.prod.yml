@@ -68,7 +68,7 @@ services:
 
   # Only the small embedding model; summaries and extraction use Groq or Gemini.
   ollama:
-    image: ollama/ollama:0.40.22
+    image: ollama/ollama:0.40.25
     restart: unless-stopped
     environment:
       # Its prompt cache may otherwise grow to 8 GB of RAM, until Linux kills the model mid-meeting.
