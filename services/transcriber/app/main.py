@@ -94,7 +94,7 @@ async def lifespan(app: FastAPI):
         endpoint_url=os.environ["S3_ENDPOINT"],
         aws_access_key_id=os.environ["S3_ACCESS_KEY_ID"],
         aws_secret_access_key=os.environ["S3_SECRET_ACCESS_KEY"],
-        region_name="us-east-1",
+        region_name=os.getenv("S3_REGION", "us-east-1"),
         config=Config(s3={"addressing_style": "path"}),
     )
     app.state.bucket = os.environ["S3_BUCKET"]

@@ -74,7 +74,7 @@ export async function buildApp(env: Env, logger: FastifyServerOptions['logger'] 
   const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 1 });
   const s3 = new S3Client({
     endpoint: env.S3_ENDPOINT,
-    region: 'us-east-1',
+    region: env.S3_REGION,
     forcePathStyle: true,
     // Otherwise presigned PUT URLs demand a checksum of a body the API never sees.
     requestChecksumCalculation: 'WHEN_REQUIRED',
