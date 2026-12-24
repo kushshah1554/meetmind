@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { type Adapter, geminiAdapter, groqAdapter, ollamaAdapter } from './llm-providers.js';
 import { type CallRecord, createLlm } from './llm.js';
 
-type Reply = { status?: number; body: string };
+type Reply = { status?: number; body: string; retryAfter?: string };
 const replies: Reply[] = [];
 const asked: { url: string; body: Record<string, unknown> }[] = [];
 const server = createServer((req, res) => {
@@ -14,7 +14,9 @@ const server = createServer((req, res) => {
   req.on('end', () => {
     asked.push({ url: req.url!, body: JSON.parse(body) });
     const reply = replies.shift() ?? { status: 500, body: '' };
-    res.writeHead(reply.status ?? 200).end(reply.body);
+    res
+      .writeHead(reply.status ?? 200, reply.retryAfter ? { 'retry-after': reply.retryAfter } : {})
+      .end(reply.body);
   });
 });
 let url: string;
@@ -152,5 +154,27 @@ test('server errors are retried, refusals and oversized prompts are not', async 
 
   const long = { ...call, schema, prompt: 'x'.repeat(40_000) };
   await expect(llm.generateStructured('extract', long)).rejects.toThrow('too long');
+  expect(asked).toHaveLength(1);
+});
+
+test('background work waits out a short rate limit, however often it comes', async () => {
+  const { llm } = llmWith(ollama.make());
+  const limited = () =>
+    replies.push(...Array(5).fill({ status: 429, body: '', retryAfter: '0.01' }));
+  const patient = { ...call, schema, patient: true, signal: new AbortController().signal };
+  limited();
+  replies.push(ollama.answer('{"owner":"Sam"}'));
+  expect((await llm.generateStructured('extract', patient)).data).toEqual({ owner: 'Sam' });
+
+  // Someone waiting for an answer is told after three attempts.
+  asked.length = replies.length = 0;
+  limited();
+  await expect(llm.generateStructured('extract', { ...call, schema })).rejects.toThrow('429');
+  expect(asked).toHaveLength(3);
+
+  // A daily limit is not waited out by anyone.
+  asked.length = replies.length = 0;
+  replies.push({ status: 429, body: '', retryAfter: '3600' });
+  await expect(llm.generateStructured('extract', patient)).rejects.toThrow('429');
   expect(asked).toHaveLength(1);
 });

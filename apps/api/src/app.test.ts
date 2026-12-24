@@ -904,10 +904,10 @@ test('a question across meetings is narrowed, followed up and saved for its aske
   const me = await newUser('across@example.com', '203.0.113.99');
   const other = await newUser('across2@example.com', '203.0.113.100');
   const db = createDb(databaseUrl);
-  const [first, second] = await db
+  const [first, second, third] = await db
     .insert(meetings)
     .values(
-      ['Standup', 'Review'].map((title) => ({
+      ['Standup', 'Review', 'Audit'].map((title) => ({
         workspaceId: me.workspaceId,
         title,
         status: 'ready' as const,
@@ -926,13 +926,13 @@ test('a question across meetings is narrowed, followed up and saved for its aske
     startMs: 1000,
     endMs: 1000,
   });
-  await db
-    .insert(retrievalChunks)
-    .values([
-      doc(first!.id, 'Action item: send the deck (owner Ramesh)', 'Ramesh'),
-      doc(second!.id, 'Action item: book the room (owner Ramesh)', 'Ramesh'),
-      doc(second!.id, 'Action item: pay the invoice (owner Lee)', 'Lee'),
-    ]);
+  await db.insert(retrievalChunks).values([
+    doc(first!.id, 'Action item: send the deck (owner Ramesh)', 'Ramesh'),
+    doc(second!.id, 'Action item: book the room (owner Ramesh)', 'Ramesh'),
+    doc(second!.id, 'Action item: pay the invoice (owner Lee)', 'Lee'),
+    // "Ramesh" is in there, but not as a name.
+    doc(third!.id, 'Action item: call Parameshwaran (owner Lee)', 'Lee'),
+  ]);
   await db.$client.end();
 
   const headers = (cookie: string) => ({ cookie, origin: 'http://web.test' });

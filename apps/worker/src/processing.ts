@@ -176,8 +176,26 @@ export function startWorkers(options: {
     worker.on('failed', (job: Job<StageData> | undefined, error) => {
       if (!job) return;
       jobFailures.inc({ stage, final: String(job.finishedOn !== undefined) });
-      if (job.data.part || job.data.reindex) return;
       const final = job.finishedOn !== undefined;
+      if (job.data.part || job.data.reindex) {
+        // Left at 'active' by a timeout or a crash, the part could never be run again.
+        if (!final || !job.data.part) return;
+        const write = db
+          .update(processingJobs)
+          .set({ status: 'failed', error: error.message.slice(0, 1000) })
+          .where(
+            and(
+              eq(processingJobs.meetingId, job.data.meetingId),
+              eq(processingJobs.workspaceId, job.data.workspaceId),
+              eq(processingJobs.stage, job.data.part),
+            ),
+          )
+          .then(() => notify?.(job.data.meetingId))
+          .catch((err) => console.error(`worker: could not record failure of ${job.id}`, err))
+          .finally(() => pending.delete(write));
+        pending.add(write);
+        return;
+      }
       console.error(`worker: ${job.id} failed${final ? '' : ', will retry'}: ${error.message}`);
       const write = (async () => {
         await setStage(stage, job.data, {

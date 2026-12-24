@@ -73,7 +73,8 @@ export function searchRepository(
       ? or(
           ...people.flatMap((person) => [
             sql`exists (select 1 from unnest(${retrievalChunks.speakers}) as name where lower(name) = lower(${person}))`,
-            sql`position(lower(${person}) in lower(${retrievalChunks.text})) > 0`,
+            // As a whole word: "Ram" is not in "parameter".
+            sql`${retrievalChunks.text} ~* ${`(?<![[:alnum:]])${person.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![[:alnum:]])`}`,
           ]),
         )
       : undefined,
@@ -286,12 +287,13 @@ export function searchRepository(
         limit: rerank && !tasksOnly ? KEPT : 16,
       };
       let ids = await hybrid(workspaceId, base, onDegraded, anyWord(question));
-      // No action item may have been extracted for what was in fact promised.
-      if (!ids.length && tasksOnly) {
-        const all = { ...base, kinds: ['transcript' as const] };
-        ids = await hybrid(workspaceId, all, onDegraded, anyWord(question));
-      }
       ids = ids.slice(0, base.limit);
+      // The extraction misses things, so what was said is read after what was extracted.
+      if (tasksOnly) {
+        const all = { ...base, kinds: ['transcript' as const] };
+        const said = await hybrid(workspaceId, all, onDegraded, anyWord(question));
+        ids = [...ids, ...said.slice(0, KEPT)];
+      }
       if (!ids.length) return [];
       const lines = await linesOf(workspaceId, ids);
       const rows = await db

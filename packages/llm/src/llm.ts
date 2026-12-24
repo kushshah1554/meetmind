@@ -21,6 +21,11 @@ export type LlmCall = {
   prompt: string;
   temperature?: number;
   signal?: AbortSignal;
+  /**
+   * For background work: a rate limit that clears within a minute is waited out for as long as
+   * `signal` allows, instead of counting as a failed attempt.
+   */
+  patient?: boolean;
 };
 export type CallRecord = typeof llmCalls.$inferInsert;
 /** Stores one attempt and returns its id. */
@@ -112,14 +117,21 @@ export function createLlm(options: {
     return callId;
   }
 
-  /** Waits before the next attempt, or throws the error if there should be none. */
-  async function backOff(error: unknown, tries: number, signal?: AbortSignal) {
+  /**
+   * Waits before the next attempt, or throws the error if there should be none. Returns how
+   * many attempts are used up.
+   */
+  async function backOff(error: unknown, tries: number, { signal, patient }: LlmCall) {
     signal?.throwIfAborted();
     const known = error instanceof LlmError ? error : undefined;
     const wait = known?.retryAfterMs ?? retryDelayMs * 2 ** (tries - 1);
     // Anything else thrown here is a timeout or a broken connection.
-    if (tries >= ATTEMPTS || known?.retryable === false || wait > MAX_WAIT_MS) throw error;
+    const free = patient && signal && known?.status === 429;
+    if ((tries >= ATTEMPTS && !free) || known?.retryable === false || wait > MAX_WAIT_MS) {
+      throw error;
+    }
     await new Promise((resolve) => setTimeout(resolve, wait));
+    return free ? tries : tries + 1;
   }
 
   return {
@@ -137,7 +149,7 @@ export function createLlm(options: {
         jsonSchema,
       };
       let rejected = false;
-      for (let tries = 1; ; tries++) {
+      for (let tries = 1; ;) {
         let data: z.infer<T> | undefined;
         try {
           const run = attempt(adapters[task], call, request, (text) => {
@@ -148,7 +160,7 @@ export function createLlm(options: {
           return { data: data!, callId: step.value };
         } catch (error) {
           if (!(error instanceof BadOutput)) {
-            await backOff(error, tries, call.signal);
+            tries = await backOff(error, tries, call);
             continue;
           }
           if (rejected) throw error;
@@ -165,7 +177,7 @@ export function createLlm(options: {
         prompt: call.prompt,
         temperature: call.temperature ?? 0.3,
       };
-      for (let tries = 1; ; tries++) {
+      for (let tries = 1; ;) {
         let started = false;
         try {
           for await (const delta of attempt(adapters[task], call, request)) {
@@ -175,7 +187,7 @@ export function createLlm(options: {
           return;
         } catch (error) {
           if (started) throw error;
-          await backOff(error, tries, call.signal);
+          tries = await backOff(error, tries, call);
         }
       }
     },

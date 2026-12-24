@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { chunkTranscript, FOR_SEARCH, renderLine, type Spoken, toLines } from './chunking.js';
 import { estimateTokens } from '@meetmind/llm';
+import { locate } from './grounding.js';
 
 const say = (startMs: number, speaker: string | null, text: string): Spoken => ({
   startMs,
@@ -84,4 +85,16 @@ test('a short first line before a very long one does not hang', () => {
   });
   const chunks = chunkTranscript([at(0, 'Hi.'), at(1, `${'word '.repeat(900)}end.`)], FOR_SEARCH);
   expect(chunks.map((c) => c.lines.length)).toEqual([1, 2]);
+});
+
+test('a quote is timed by its own segment, not by the start of the line it was joined into', () => {
+  const say = (startMs: number, text: string) => ({
+    startMs,
+    endMs: startMs + 9,
+    text,
+    speaker: 'A',
+  });
+  const lines = toLines([say(0, 'so we were talking'), say(90_000, 'and I will send the report')]);
+  expect(lines).toHaveLength(1);
+  expect(locate('I will send the report', lines, 0)).toBe(90_000);
 });

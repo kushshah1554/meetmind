@@ -103,12 +103,22 @@ function fakeLlm(options: { wrongTime?: boolean } = {}) {
               { ...items[0]!, task: 'Hire ten people', quote: 'We will hire ten people' },
               { ...items[0]!, task: 'Zed thing', owner: 'Zed' },
               { ...items[0]!, task: 'Sam thing', owner: 'SPEAKER_01' },
+              { ...items[0]!, task: 'Idle thing' },
             );
           }
           seen.push(...picks.map((p) => p[3]!));
           const parsed = call.schema.safeParse({ items });
           if (!parsed.success) throw new BadOutput(parsed.error.message);
           return { data: parsed.data, callId: null };
+        }
+        if (call.promptVersion === 'action-check.v1') {
+          const tasks = [...call.prompt.matchAll(/^(\d+)\. Task: (.*)$/gm)];
+          const verdicts = tasks.map(([, item, task]) => ({
+            item: Number(item),
+            why: '',
+            keep: task !== 'Idle thing',
+          }));
+          return { data: call.schema.parse({ verdicts }), callId: null };
         }
         const first = /\[(\d\d:\d\d:\d\d)\]/.exec(call.prompt)![1]!;
         if (call.promptVersion === 'decisions.v1') {
@@ -190,6 +200,8 @@ test('notes on every chunk, one summary from them, with names and versions', asy
   );
   // The made-up one is kept, flagged, so the check's work can be counted.
   expect(items.find((i) => i.task === 'Hire ten people')!.verified).toBe(false);
+  // Really said, but refused by the second look.
+  expect(items.find((i) => i.task === 'Idle thing')!.verified).toBe(false);
   const [priya, sam] = await db
     .select()
     .from(speakers)
@@ -225,7 +237,9 @@ test('notes on every chunk, one summary from them, with names and versions', asy
   // Regenerate one part: a new version of it, the old one kept, the others untouched.
   const once = fakeLlm();
   await run({ ...ids, part: 'actions' }, once.llm);
-  expect(once.calls.every((c) => c.promptVersion === 'action-items.v1')).toBe(true);
+  expect(new Set(once.calls.map((c) => c.promptVersion))).toEqual(
+    new Set(['action-items.v1', 'action-check.v1']),
+  );
   const all = await db.select().from(actionItems).where(eq(actionItems.meetingId, ids.meetingId));
   expect(new Set(all.map((i) => i.version))).toEqual(new Set([1, 2]));
   expect(all.filter((i) => i.version === 2)).toHaveLength(items.length);

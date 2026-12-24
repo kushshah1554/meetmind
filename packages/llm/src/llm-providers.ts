@@ -27,6 +27,7 @@ export class LlmError extends Error {
     message: string,
     readonly retryable: boolean,
     readonly retryAfterMs?: number,
+    readonly status?: number,
   ) {
     super(message);
   }
@@ -65,6 +66,7 @@ async function post(
       // Groq's way of saying the model wrote JSON that does not fit; another go may.
       detail.includes('json_validate_failed'),
     seconds > 0 ? seconds * 1000 : undefined,
+    response.status,
   );
 }
 

@@ -26,5 +26,7 @@ test('people are matched as whole words, and commitments are recognised', () => 
     people: ['Ramesh'],
     tasksOnly: true,
   });
+  // The first "ram" is inside another word; the second is the person.
+  expect(parseFilters('Is the program what Ram wanted?', people, now).people).toEqual(['Ram']);
   expect(parseFilters('What about the budget?', people, now).tasksOnly).toBe(false);
 });

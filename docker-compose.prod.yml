@@ -70,6 +70,9 @@ services:
   ollama:
     image: ollama/ollama:0.40.22
     restart: unless-stopped
+    environment:
+      # Its prompt cache may otherwise grow to 8 GB of RAM, until Linux kills the model mid-meeting.
+      LLAMA_ARG_CACHE_RAM: 0
     volumes: ['ollama-data:/root/.ollama']
     healthcheck:
       test: ['CMD', 'ollama', 'list']

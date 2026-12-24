@@ -20,6 +20,7 @@ import { type Chunk, chunkTranscript } from './chunking.js';
 import type { Embedder } from '@meetmind/llm';
 import type { Llm } from '@meetmind/llm';
 import type { Handler } from './processing.js';
+import { CHECK, checkItems } from './check.js';
 import { ACTIONS, actionsSchema, ground, type Item, mergeItems } from './actions.js';
 import {
   DECISIONS,
@@ -39,6 +40,7 @@ const prompts = {
   [MAP]: load(MAP),
   [REDUCE]: load(REDUCE),
   [ACTIONS]: load(ACTIONS),
+  [CHECK]: load(CHECK),
   [DECISIONS]: load(DECISIONS),
 };
 
@@ -58,7 +60,8 @@ type Notes = z.infer<ReturnType<typeof mapSchema>>;
 const reduceSchema = (to: number) =>
   z.object({
     tldr: z.string(),
-    topics: z.array(z.object({ title: z.string(), time: timeIn(0, to + SLACK_MS) })),
+    // In the schema too: told only in words, a small model listed up to 23.
+    topics: z.array(z.object({ title: z.string(), time: timeIn(0, to + SLACK_MS) })).max(8),
     overview: z.string(),
   });
 
@@ -120,9 +123,11 @@ export function analyzeStage(deps: {
     });
     const names = new Map(named.map((s) => [s.id, s.displayName ?? s.label]));
     const speakerNames = named.flatMap((s) => [s.label, ...(s.displayName ? [s.displayName] : [])]);
-    const chunks = chunkTranscript(
-      rows.map((s) => ({ ...s, speaker: s.speakerId ? (names.get(s.speakerId) ?? null) : null })),
-    );
+    const spoken = rows.map((s) => ({
+      ...s,
+      speaker: s.speakerId ? (names.get(s.speakerId) ?? null) : null,
+    }));
+    const chunks = chunkTranscript(spoken);
 
     // The analyze row's percentage covers all three parts; a single part has no row of its own.
     const total = 3 * chunks.length + 1;
@@ -211,6 +216,7 @@ export function analyzeStage(deps: {
             prompt: `<transcript>\n${chunk.text}\n</transcript>`,
             schema: mapSchema(...chunkTimes(chunk)),
             signal,
+            patient: true,
           });
           return data;
         },
@@ -227,6 +233,7 @@ export function analyzeStage(deps: {
         prompt: `<notes>\n${renderNotes(parts)}\n</notes>`,
         schema: reduceSchema(end),
         signal,
+        patient: true,
       });
       await tick();
       return save(
@@ -252,6 +259,7 @@ export function analyzeStage(deps: {
             prompt: `Meeting date: ${weekday} ${when}\n\n<transcript>\n${chunk.text}\n</transcript>`,
             schema: actionsSchema(...chunkTimes(chunk), when),
             signal,
+            patient: true,
           });
           return data.items;
         },
@@ -265,15 +273,30 @@ export function analyzeStage(deps: {
         console.warn(
           `worker: ${meetingId} unverified: ${bad.length} of ${found.length} action items`,
         );
-      const merged = [
-        ...(await orSameWords((e) =>
-          mergeItems(
-            found.filter((i) => i.verified),
-            e,
-          ),
-        )),
-        ...bad,
-      ];
+      const distinct = await orSameWords((e) =>
+        mergeItems(
+          found.filter((i) => i.verified),
+          e,
+        ),
+      );
+      const checked = await checkItems(distinct, spoken, async (prompt, schema) => {
+        const { data } = await llm.generateStructured('extract', {
+          ...meeting,
+          promptVersion: CHECK,
+          system: prompts[CHECK],
+          prompt,
+          schema,
+          signal,
+          patient: true,
+        });
+        return data;
+      }).catch((error) => {
+        signal.throwIfAborted();
+        // Unchecked items are worth more than none.
+        console.warn(`worker: ${meetingId} action items not checked: ${error.message}`);
+        return distinct;
+      });
+      const merged = [...checked, ...bad];
       const bySpeaker = new Map(
         named.flatMap((s) => [
           [s.label.toLowerCase(), s.id] as const,
@@ -314,6 +337,7 @@ export function analyzeStage(deps: {
             prompt: `<transcript>\n${chunk.text}\n</transcript>`,
             schema: decisionsSchema(...chunkTimes(chunk)),
             signal,
+            patient: true,
           });
           return data;
         },

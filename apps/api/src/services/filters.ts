@@ -69,11 +69,8 @@ export function parseFilters(question: string, people: string[], now = new Date(
     people: people.filter((name) => {
       // Speakers nobody has named yet are not names a person would ask about.
       if (/^SPEAKER_\d+$/.test(name)) return false;
-      const at = lower.indexOf(name.toLowerCase());
-      const letter = /[\p{L}\p{N}]/u;
-      return (
-        at >= 0 && !letter.test(lower[at - 1] ?? '') && !letter.test(lower[at + name.length] ?? '')
-      );
+      const word = name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, 'u').test(lower);
     }),
     tasksOnly: /\b(commit(ted|ments?)?|promised?|action items?|tasks?|to-?dos?)\b/i.test(question),
   };

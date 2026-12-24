@@ -69,7 +69,40 @@ The stricter judge puts the backed rate far below the Qwen judge's 70% to 75%, s
 not comparable. The held-out meetings were first run after all three experiments; there is no
 before-and-after for them.
 
+## 5. A second look at each action item (kept)
+
+Each merged item is shown again with the lines around it, and the extraction model says whether
+someone took the work on (`action-check.v1`). Refused items are saved as unverified, not shown.
+Measured on the 74 cached v1 items of all 10 meetings; gpt-oss-120b, given the same context, said
+which are real. Its rules are worded much like the checker's and it is a sibling of gpt-oss-20b, so
+the Groq figure is flattering. No person labelled these.
+
+| Checker            | Shown | Real | Share real | Real ones lost | Held out: real of shown |
+| ------------------ | ----- | ---- | ---------- | -------------- | ----------------------- |
+| none               | 74    | 32   | 43%        | 0              | 13 of 32                |
+| qwen3:4b (local)   | 54    | 28   | 52%        | 4              | 10 of 16                |
+| gpt-oss-20b (Groq) | 26    | 25   | 96%        | 7              | 10 of 10                |
+
+The items were all extracted by qwen3:4b: what gpt-oss-20b extracts itself was not measured. The
+schema asks for one verdict per item: without that gpt-oss-20b skipped 8 of the 74.
+
+## 6. At most 8 topics in the summary schema (kept)
+
+The prompt said 3 to 8; 8 of 10 cached summaries had more, up to 23. Side by side on the 7 dev
+meetings, each pair judged twice with the order swapped (1 to 10): brevity 4.3 to 5.1, coverage 3.5
+to 3.3, accuracy 3.1 to 3.1; new one better 6 times, old one 2, tie 6. Accuracy is still low.
+
+## 7. Questions about tasks also read the transcript (kept)
+
+"What are the tasks..." searched only extracted items. For AMI's 15 reference actions, the right
+meeting was among the sources 10 times before and 15 after (up to 6 more sources are read).
+
+## 8. Tried and not kept
+
+- Whisper large-v3 on Groq: 16.2% word errors against 15.8% for turbo.
+- Search chunks of 150 to 250 tokens instead of 300 to 500: right meeting first for 39% of 125
+  questions against 36%. Too small a gain for embedding every meeting again.
+
 ## Next
 
-About 60% of action items have a quote that does not show the commitment, and no prompt change
-moved it. Try a code check that the quote supports the task, and measure it with this harness.
+Summary accuracy is the weakest score. Try a larger local model, or the Groq models, on this harness.

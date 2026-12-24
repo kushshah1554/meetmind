@@ -23,6 +23,7 @@ export type Excerpt = {
   title?: string;
   meetingDate?: string;
 };
+type Source = Extract<AskEvent, { type: 'sources' }>['sources'][number];
 type Question = { workspaceId: string; meetingId?: string; question: string };
 export type Turn = { role: 'user' | 'assistant'; content: string };
 
@@ -39,18 +40,22 @@ export function answerService(llm: Pick<Llm, 'streamText' | 'generateStructured'
     searched?: string,
   ): AsyncGenerator<AskEvent> {
     let tokens = 0;
-    const used = excerpts
-      .map((e, i) => {
-        const n = i + 1;
-        const from = `(${e.title ? data(`${e.title}, ${e.meetingDate}, `) : ''}at ${clock(e.startMs)})`;
-        const said = e.lines?.length ? e.lines : [e];
-        const shown = [
-          `Excerpt ${n} ${from}`,
-          ...said.map((line, j) => `[${n}.${j + 1}] ${data(line.text)}`),
-        ].join('\n');
-        return { source: { n, ...e, lines: e.lines?.map((l) => l.startMs) }, shown };
-      })
-      .filter(({ shown }) => (tokens += estimateTokens(shown)) <= MAX_CONTEXT_TOKENS);
+    const used: { source: Source; shown: string }[] = [];
+    for (const e of excerpts) {
+      // Numbered without gaps: the page finds a cited source by its place in the list.
+      const n = used.length + 1;
+      const from = `(${e.title ? data(`${e.title}, ${e.meetingDate}, `) : ''}at ${clock(e.startMs)})`;
+      const said = e.lines?.length ? e.lines : [e];
+      const shown = [
+        `Excerpt ${n} ${from}`,
+        ...said.map((line, j) => `[${n}.${j + 1}] ${data(line.text)}`),
+      ].join('\n');
+      const size = estimateTokens(shown);
+      // Skipped rather than the end of the list: a shorter one after it may still fit.
+      if (tokens + size > MAX_CONTEXT_TOKENS) continue;
+      tokens += size;
+      used.push({ source: { n, ...e, lines: e.lines?.map((l) => l.startMs) }, shown });
+    }
     yield { type: 'sources', sources: used.map(({ source }) => source), searched };
     const context = used.map(({ shown }) => shown).join('\n\n');
     const version = meetingId ? ONE : ALL;

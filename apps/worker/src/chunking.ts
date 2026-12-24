@@ -1,6 +1,13 @@
 import { estimateTokens } from '@meetmind/llm';
 
-export type Spoken = { startMs: number; endMs: number; text: string; speaker: string | null };
+export type Spoken = {
+  startMs: number;
+  endMs: number;
+  text: string;
+  speaker: string | null;
+  /** The segments a joined line was made of, each with its own time. */
+  parts?: Spoken[];
+};
 export type Chunk = {
   lines: Spoken[];
   /** What the model reads: one `[00:12:31] Priya: …` per line. */
@@ -37,8 +44,9 @@ export function toLines(segments: Spoken[]) {
     ) {
       last.text += ` ${text}`;
       last.endMs = segment.endMs;
+      last.parts!.push(segment);
     } else {
-      lines.push({ ...segment, text });
+      lines.push({ ...segment, text, parts: [segment] });
     }
   }
   return lines;

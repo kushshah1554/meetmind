@@ -36,6 +36,10 @@ function structured(properties, prompt) {
       ],
     };
   }
+  if ('verdicts' in properties) {
+    const items = [...prompt.matchAll(/^(\d+)\. Task: /gm)];
+    return { verdicts: items.map(([, n]) => ({ item: Number(n), why: 'agreed', keep: true })) };
+  }
   if ('decisions' in properties) {
     return {
       decisions: [

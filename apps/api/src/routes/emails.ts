@@ -13,7 +13,7 @@ import { httpError } from '../problem.js';
 import type { EmailRepository } from '../repositories/emails.js';
 import type { MeetingRepository } from '../repositories/meetings.js';
 import type { WorkspaceRepository } from '../repositories/workspaces.js';
-import { requireAuth, requireWriter } from '../require-auth.js';
+import { perUser, requireAuth, requireWriter } from '../require-auth.js';
 import type { EmailWriter } from '../services/email.js';
 import type { Mailer } from '../services/mailer.js';
 import { streamEvents } from './event-stream.js';
@@ -57,7 +57,7 @@ export const emailRoutes: FastifyPluginAsyncZod<{
     '/meetings/:id/emails/generate',
     {
       preHandler: writer,
-      config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+      config: { rateLimit: { ...perUser, max: 10, timeWindow: '1 minute' } },
       schema: {
         tags: ['emails'],
         summary: 'Server-Sent Events: a newly written draft, saved',
@@ -102,7 +102,7 @@ export const emailRoutes: FastifyPluginAsyncZod<{
     '/meetings/:id/emails/send-test',
     {
       preHandler: writer,
-      config: { rateLimit: { max: 5, timeWindow: '1 minute' } },
+      config: { rateLimit: { ...perUser, max: 5, timeWindow: '1 minute' } },
       schema: {
         tags: ['emails'],
         summary: 'Send the text to your own address, to see how it arrives',

@@ -142,6 +142,29 @@ test('a job for one analysis part leaves the meeting and the analyze stage alone
   expect(m!.status).toBe('ready');
 }, 30_000);
 
+test('a part whose job fails for good is marked failed, so that it can be run again', async () => {
+  const [m] = await db.select().from(meetings).where(eq(meetings.status, 'ready')).limit(1);
+  const ids = { meetingId: m!.id, workspaceId };
+  // As a timeout or a crash leaves it.
+  await db.insert(processingJobs).values({ ...ids, stage: 'actions', status: 'active' });
+  const queue = new Queue('analyze', { connection });
+  broken = 'analyze';
+  await queue.add('analyze', { ...ids, part: 'actions' }, { jobId: `${m!.id}-actions-2` });
+  const row = and(eq(processingJobs.meetingId, m!.id), eq(processingJobs.stage, 'actions'));
+  await vi.waitFor(
+    async () => {
+      const [part] = await db.select().from(processingJobs).where(row);
+      expect(part!.status).toBe('failed');
+    },
+    { timeout: 10_000, interval: 100 },
+  );
+  broken = undefined;
+  await queue.close();
+  const [after] = await db.select().from(meetings).where(eq(meetings.id, m!.id));
+  expect(after!.status).toBe('ready');
+  await db.delete(processingJobs).where(row);
+}, 30_000);
+
 test('a failing stage is tried three times, then the meeting fails', async () => {
   broken = 'transcribe';
   expect(await run()).toMatchObject({

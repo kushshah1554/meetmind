@@ -16,13 +16,15 @@ const pairs = (words: string[]) => words.slice(1).map((w, i) => `${words[i]} ${w
 /**
  * Where in these lines was the quote said? A model copies word for word, but may drop a
  * filler or fix a stutter, so a quote counts if 80% of its word pairs are there.
- * Returns the start time of the line it begins in (the closest to `aroundMs` if it
+ * Returns the start time of the segment it begins in (the closest to `aroundMs` if it
  * could be several), or null when the transcript does not back it up.
  */
 export function locate(quote: string, lines: Spoken[], aroundMs: number): number | null {
   const want = squash(quote).split(' ').filter(Boolean);
   if (!want.length) return null;
-  const words = lines.flatMap((l) =>
+  // A joined line can last minutes, so each word keeps the time of its own segment.
+  const segments = lines.flatMap((l) => l.parts ?? [l]);
+  const words = segments.flatMap((l) =>
     squash(l.text)
       .split(' ')
       .filter(Boolean)
